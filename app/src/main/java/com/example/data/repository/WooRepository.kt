@@ -101,15 +101,31 @@ class WooRepository(
             is AppResult.Error -> Unit
         }
 
+        val discoveredFavicon = runCatching {
+            com.example.core.network.FaviconFetcher.discoverFaviconUrl(normalizedBaseUrl)
+        }.getOrDefault("")
+
         val verified = candidate.copy(
             currencyCode = detectedCurrency,
             timezone = detectedTimezone,
             wcVersion = wcVersion,
             permission = permission,
             lastSyncTimestamp = System.currentTimeMillis(),
+            faviconUrl = discoveredFavicon,
         )
         credentialStore.save(verified)
         AppResult.Success(verified)
+    }
+
+    suspend fun refreshStoreFavicon(store: StoreConnection): String = withContext(Dispatchers.IO) {
+        if (!networkMonitor.isOnlineNow()) return@withContext store.faviconUrl
+        val found = runCatching {
+            com.example.core.network.FaviconFetcher.discoverFaviconUrl(store.baseUrl)
+        }.getOrDefault("")
+        if (found.isNotBlank() && found != store.faviconUrl) {
+            credentialStore.updateFaviconUrl(store.id, found)
+        }
+        found.ifBlank { store.faviconUrl }
     }
 
     // ---------------- Dashboard ----------------

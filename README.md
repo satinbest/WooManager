@@ -19,7 +19,7 @@
 
 ## دانلود فایل APK
 فایل آماده نصب Debug APK در مسیر زیر قرار دارد:
-- `releases/WooManager-v1.0.0-debug.apk`
+- `releases/WooManager-v1.0.1-debug.apk`
 
 همچنین با هر بار Push در GitHub Actions، نسخه جدید APK به‌صورت خودکار به‌عنوان Artifact ساخته می‌شود (`.github/workflows/android-build.yml`).
 

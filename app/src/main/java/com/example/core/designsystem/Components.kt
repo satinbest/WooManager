@@ -57,7 +57,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil.compose.SubcomposeAsyncImage
 import com.example.R
 import com.example.core.localization.LocalAppStrings
 import com.example.ui.theme.StatusCancelled
@@ -67,6 +70,62 @@ import com.example.ui.theme.StatusOnHold
 import com.example.ui.theme.StatusPending
 import com.example.ui.theme.StatusProcessing
 import com.example.ui.theme.StatusRefunded
+
+@Composable
+fun StoreFaviconAvatar(
+    faviconUrl: String,
+    contentDescription: String,
+    size: Dp = 38.dp,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.size(size),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        if (faviconUrl.isNotBlank()) {
+            SubcomposeAsyncImage(
+                model = faviconUrl,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(size)
+                    .padding(3.dp)
+                    .clip(RoundedCornerShape(7.dp)),
+                loading = {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Storefront,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(size * 0.55f),
+                        )
+                    }
+                },
+                error = {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Storefront,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(size * 0.55f),
+                        )
+                    }
+                },
+            )
+        } else {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Outlined.Storefront,
+                    contentDescription = contentDescription,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(size * 0.55f),
+                )
+            }
+        }
+    }
+}
 
 @Composable
 fun WooCard(

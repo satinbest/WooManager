@@ -27,6 +27,7 @@ data class StoredStoreRecord(
     val storeVersion: String = "",
     val lastSyncTimestamp: Long = 0L,
     val wpMediaEnabled: Boolean = false,
+    val faviconUrl: String = "",
 )
 
 /**
@@ -66,6 +67,7 @@ class StoreCredentialStore(
                 storeVersion = connection.wcVersion,
                 lastSyncTimestamp = connection.lastSyncTimestamp,
                 wpMediaEnabled = connection.wpUsername.isNotBlank() && connection.wpAppPassword.isNotBlank(),
+                faviconUrl = connection.faviconUrl,
             )
         )
         persistRawRecords(current)
@@ -75,6 +77,15 @@ class StoreCredentialStore(
     fun updateLastSync(storeId: String, timestamp: Long) {
         val current = loadRawRecords().map { record ->
             if (record.id == storeId) record.copy(lastSyncTimestamp = timestamp) else record
+        }
+        persistRawRecords(current)
+        _stores.value = current.mapNotNull(::decryptRecord)
+    }
+
+    fun updateFaviconUrl(storeId: String, faviconUrl: String) {
+        if (faviconUrl.isBlank()) return
+        val current = loadRawRecords().map { record ->
+            if (record.id == storeId) record.copy(faviconUrl = faviconUrl) else record
         }
         persistRawRecords(current)
         _stores.value = current.mapNotNull(::decryptRecord)
@@ -117,6 +128,7 @@ class StoreCredentialStore(
             timezone = record.timezone,
             wcVersion = record.storeVersion,
             lastSyncTimestamp = record.lastSyncTimestamp,
+            faviconUrl = record.faviconUrl,
         )
     }.getOrNull()
 

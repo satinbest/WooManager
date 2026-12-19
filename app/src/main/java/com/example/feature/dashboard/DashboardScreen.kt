@@ -92,18 +92,28 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = store?.name ?: strings.appName,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        StoreFaviconAvatar(
+                            faviconUrl = store?.faviconUrl.orEmpty(),
+                            contentDescription = store?.name ?: strings.appName,
+                            size = 40.dp,
                         )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = store?.name ?: strings.appName,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
@@ -122,6 +132,7 @@ fun DashboardScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                    }
                     }
                     Row {
                         IconButton(

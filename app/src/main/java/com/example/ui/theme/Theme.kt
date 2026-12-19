@@ -91,6 +91,10 @@ fun WooManagerTheme(
         colorScheme = colorScheme,
         typography = WooTypography,
         shapes = WooShapes,
-        content = content,
-    )
+    ) {
+        androidx.compose.material3.ProvideTextStyle(
+            value = androidx.compose.ui.text.TextStyle(fontFamily = VazirmatnFontFamily),
+            content = content,
+        )
+    }
 }

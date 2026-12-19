@@ -113,8 +113,11 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
             }
         }
         viewModelScope.launch {
-            activeStore.filterNotNull().distinctUntilChangedBy { it.id }.collect {
+            activeStore.filterNotNull().distinctUntilChangedBy { it.id }.collect { store ->
                 refreshAllForActiveStore()
+                if (store.faviconUrl.isBlank()) {
+                    viewModelScope.launch { container.repository.refreshStoreFavicon(store) }
+                }
             }
         }
     }

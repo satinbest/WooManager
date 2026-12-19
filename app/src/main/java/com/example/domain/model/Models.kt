@@ -20,6 +20,7 @@ data class StoreConnection(
     val timezone: String = "UTC",
     val wcVersion: String = "",
     val lastSyncTimestamp: Long = 0L,
+    val faviconUrl: String = "",
 ) {
     val canWrite: Boolean get() = permission == ApiPermission.READ_WRITE
     val canUploadWpMedia: Boolean get() = wpUsername.isNotBlank() && wpAppPassword.isNotBlank()

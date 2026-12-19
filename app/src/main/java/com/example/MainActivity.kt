@@ -94,6 +94,31 @@ class MainActivity : FragmentActivity() {
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
             }
+
+            // Ensure status bar & navigation bar icons (clock, battery, wifi) always contrast clearly
+            // with the app's active Light/Dark theme, even when it overrides the device system theme.
+            val view = androidx.compose.ui.platform.LocalView.current
+            if (!view.isInEditMode) {
+                SideEffect {
+                    val transparent = android.graphics.Color.TRANSPARENT
+                    enableEdgeToEdge(
+                        statusBarStyle = if (darkTheme) {
+                            androidx.activity.SystemBarStyle.dark(transparent)
+                        } else {
+                            androidx.activity.SystemBarStyle.light(transparent, transparent)
+                        },
+                        navigationBarStyle = if (darkTheme) {
+                            androidx.activity.SystemBarStyle.dark(transparent)
+                        } else {
+                            androidx.activity.SystemBarStyle.light(transparent, transparent)
+                        },
+                    )
+                    val controller = androidx.core.view.WindowCompat.getInsetsController(window, view)
+                    controller.isAppearanceLightStatusBars = !darkTheme
+                    controller.isAppearanceLightNavigationBars = !darkTheme
+                }
+            }
+
             val appStrings = remember(settings.language) { AppStrings.forLanguage(settings.language) }
             val layoutDirection = if (settings.language.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
