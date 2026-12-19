@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">WooManager</string>
+    <string name="notification_channel_name">اعلان‌های فروشگاه</string>
+    <string name="notification_channel_desc">اطلاع‌رسانی دوره‌ای سفارش‌های جدید، تغییر وضعیت و هشدار موجودی انبار</string>
+    <string name="biometric_prompt_title">باز کردن قفل WooManager</string>
+    <string name="biometric_prompt_subtitle">برای دسترسی به اطلاعات فروشگاه هویت خود را تأیید کنید</string>
+    <string name="biometric_prompt_negative">انصراف</string>
+</resources>

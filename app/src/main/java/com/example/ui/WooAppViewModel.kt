@@ -1,0 +1,577 @@
+package com.example.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.AppContainer
+import com.example.core.common.AppError
+import com.example.core.common.AppResult
+import com.example.core.common.UrlValidator
+import com.example.core.localization.AppLanguage
+import com.example.core.localization.CalendarType
+import com.example.core.localization.ThemeMode
+import com.example.core.security.UserSettings
+import com.example.domain.model.*
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+
+data class AuthUiState(
+    val isConnecting: Boolean = false,
+    val error: AppError? = null,
+    val urlError: String? = null,
+    val editingStore: StoreConnection? = null,
+)
+
+data class ListUiState<T>(
+    val items: List<T> = emptyList(),
+    val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val error: AppError? = null,
+    val page: Int = 1,
+    val totalPages: Int = 1,
+    val totalItems: Int = 0,
+    val searchQuery: String = "",
+    val statusFilter: String = "any",
+    val stockFilter: String = "",
+    val categoryFilter: Long? = null,
+    val sortBy: String = "date",
+    val sortDir: String = "desc",
+)
+
+data class DashboardUiState(
+    val metrics: DashboardMetrics = DashboardMetrics(),
+    val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
+    val error: AppError? = null,
+    val selectedRange: DateRangeFilter = DateRangeFilter.LAST_7_DAYS,
+    val customStart: LocalDate? = null,
+    val customEnd: LocalDate? = null,
+)
+
+class WooAppViewModel(val container: AppContainer) : ViewModel() {
+    val settings: StateFlow<UserSettings> = container.preferences.settingsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, UserSettings())
+
+    val stores: StateFlow<List<StoreConnection>> = container.credentialStore.storesFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, container.credentialStore.getAll())
+
+    val isOnline: StateFlow<Boolean> = container.networkMonitor.isOnline
+        .stateIn(viewModelScope, SharingStarted.Eagerly, container.networkMonitor.isOnlineNow())
+
+    val activeStore: StateFlow<StoreConnection?> = combine(stores, settings) { list, prefs ->
+        list.firstOrNull { it.id == prefs.activeStoreId } ?: list.firstOrNull()
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, container.credentialStore.getAll().firstOrNull())
+
+    private val _isUnlocked = MutableStateFlow(false)
+    val isUnlocked: StateFlow<Boolean> = _isUnlocked.asStateFlow()
+
+    private val _authState = MutableStateFlow(AuthUiState())
+    val authState: StateFlow<AuthUiState> = _authState.asStateFlow()
+
+    private val _dashboardState = MutableStateFlow(DashboardUiState())
+    val dashboardState: StateFlow<DashboardUiState> = _dashboardState.asStateFlow()
+
+    private val _ordersState = MutableStateFlow(ListUiState<Order>())
+    val ordersState: StateFlow<ListUiState<Order>> = _ordersState.asStateFlow()
+
+    private val _productsState = MutableStateFlow(ListUiState<Product>())
+    val productsState: StateFlow<ListUiState<Product>> = _productsState.asStateFlow()
+
+    private val _customersState = MutableStateFlow(ListUiState<Customer>())
+    val customersState: StateFlow<ListUiState<Customer>> = _customersState.asStateFlow()
+
+    private val _couponsState = MutableStateFlow(ListUiState<Coupon>())
+    val couponsState: StateFlow<ListUiState<Coupon>> = _couponsState.asStateFlow()
+
+    private val _categories = MutableStateFlow<List<ProductCategory>>(emptyList())
+    val categories: StateFlow<List<ProductCategory>> = _categories.asStateFlow()
+
+    private val _reviewsState = MutableStateFlow(ListUiState<ProductReview>())
+    val reviewsState: StateFlow<ListUiState<ProductReview>> = _reviewsState.asStateFlow()
+
+    private val _shippingClasses = MutableStateFlow<List<ShippingClass>>(emptyList())
+    val shippingClasses: StateFlow<List<ShippingClass>> = _shippingClasses.asStateFlow()
+
+    private val _systemInfo = MutableStateFlow<StoreSystemInfo?>(null)
+    val systemInfo: StateFlow<StoreSystemInfo?> = _systemInfo.asStateFlow()
+
+    private val _toastMessage = MutableSharedFlow<String>()
+    val toastMessage: SharedFlow<String> = _toastMessage.asSharedFlow()
+
+    private var orderSearchJob: Job? = null
+    private var productSearchJob: Job? = null
+    private var customerSearchJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            settings.first()
+            if (!settings.value.biometricLockEnabled) {
+                _isUnlocked.value = true
+            }
+        }
+        viewModelScope.launch {
+            activeStore.filterNotNull().distinctUntilChangedBy { it.id }.collect {
+                refreshAllForActiveStore()
+            }
+        }
+    }
+
+    fun unlockApp() {
+        _isUnlocked.value = true
+    }
+
+    fun emitMessage(msg: String) {
+        viewModelScope.launch { _toastMessage.emit(msg) }
+    }
+
+    // ---------------- Store Auth & Multi-store ----------------
+    fun beginEditStore(store: StoreConnection?) {
+        _authState.value = AuthUiState(editingStore = store)
+    }
+
+    fun clearAuthError() {
+        _authState.update { it.copy(error = null, urlError = null) }
+    }
+
+    fun connectStore(
+        storeName: String,
+        rawUrl: String,
+        consumerKey: String,
+        consumerSecret: String,
+        wpUsername: String,
+        wpAppPassword: String,
+        existingId: String? = null,
+        onConnected: () -> Unit,
+    ) {
+        val lang = settings.value.language
+        val validation = UrlValidator.normalizeStoreUrl(rawUrl)
+        if (!validation.isValid) {
+            _authState.update {
+                it.copy(urlError = if (lang == AppLanguage.FA) validation.errorMessageFa else validation.errorMessageEn)
+            }
+            return
+        }
+        if (storeName.isBlank() || consumerKey.isBlank() || consumerSecret.isBlank()) {
+            _authState.update {
+                it.copy(
+                    urlError = if (lang == AppLanguage.FA) {
+                        "نام فروشگاه، Consumer Key و Consumer Secret الزامی هستند."
+                    } else {
+                        "Store name, Consumer Key and Consumer Secret are required."
+                    }
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _authState.update { it.copy(isConnecting = true, error = null, urlError = null) }
+            when (
+                val res = container.repository.testAndVerifyConnection(
+                    storeName = storeName,
+                    normalizedBaseUrl = validation.normalizedBaseUrl,
+                    consumerKey = consumerKey,
+                    consumerSecret = consumerSecret,
+                    wpUsername = wpUsername,
+                    wpAppPassword = wpAppPassword,
+                    existingId = existingId,
+                )
+            ) {
+                is AppResult.Success -> {
+                    container.preferences.setActiveStoreId(res.data.id)
+                    _authState.value = AuthUiState()
+                    emitMessage(
+                        if (lang == AppLanguage.FA) "اتصال امن با فروشگاه برقرار شد." else "Connected securely to store."
+                    )
+                    onConnected()
+                }
+                is AppResult.Error -> {
+                    _authState.update { it.copy(isConnecting = false, error = res.error) }
+                }
+            }
+        }
+    }
+
+    fun selectActiveStore(storeId: String) {
+        viewModelScope.launch {
+            container.preferences.setActiveStoreId(storeId)
+            emitMessage(if (settings.value.language == AppLanguage.FA) "فروشگاه فعال تغییر کرد." else "Active store switched.")
+        }
+    }
+
+    fun deleteStore(storeId: String) {
+        viewModelScope.launch {
+            container.repository.clearStoreCache(storeId)
+            container.credentialStore.delete(storeId)
+            val remaining = container.credentialStore.getAll()
+            container.preferences.setActiveStoreId(remaining.firstOrNull()?.id.orEmpty())
+            emitMessage(if (settings.value.language == AppLanguage.FA) "فروشگاه و حافظه موقت آن حذف شد." else "Store removed securely.")
+        }
+    }
+
+    fun logoutAllStores() {
+        viewModelScope.launch {
+            stores.value.forEach { container.repository.clearStoreCache(it.id) }
+            container.credentialStore.clearAll()
+            container.preferences.setActiveStoreId("")
+            _dashboardState.value = DashboardUiState()
+            _ordersState.value = ListUiState()
+            _productsState.value = ListUiState()
+            _customersState.value = ListUiState()
+            _couponsState.value = ListUiState()
+        }
+    }
+
+    fun refreshAllForActiveStore() {
+        loadDashboard(refresh = false)
+        loadOrders(page = 1, refresh = false)
+        loadProducts(page = 1, refresh = false)
+        loadCustomers(page = 1, refresh = false)
+        loadCategories()
+    }
+
+    // ---------------- Dashboard ----------------
+    fun setDashboardRange(range: DateRangeFilter, customStart: LocalDate? = null, customEnd: LocalDate? = null) {
+        _dashboardState.update { it.copy(selectedRange = range, customStart = customStart, customEnd = customEnd) }
+        loadDashboard(refresh = false)
+    }
+
+    fun loadDashboard(refresh: Boolean = true) {
+        val store = activeStore.value ?: return
+        viewModelScope.launch {
+            _dashboardState.update {
+                it.copy(isLoading = !refresh && it.metrics.lastUpdatedAt == 0L, isRefreshing = refresh, error = null)
+            }
+            val current = _dashboardState.value
+            val prefs = settings.value
+            when (
+                val res = container.repository.loadDashboard(
+                    store = store,
+                    filter = current.selectedRange,
+                    calendarType = prefs.calendarType,
+                    language = prefs.language,
+                    lowStockThreshold = prefs.lowStockThreshold,
+                    customStart = current.customStart,
+                    customEnd = current.customEnd,
+                )
+            ) {
+                is AppResult.Success -> _dashboardState.update {
+                    it.copy(metrics = res.data, isLoading = false, isRefreshing = false, error = null)
+                }
+                is AppResult.Error -> _dashboardState.update {
+                    it.copy(isLoading = false, isRefreshing = false, error = res.error)
+                }
+            }
+        }
+    }
+
+    // ---------------- Orders ----------------
+    fun updateOrderSearch(query: String) {
+        _ordersState.update { it.copy(searchQuery = query) }
+        orderSearchJob?.cancel()
+        orderSearchJob = viewModelScope.launch {
+            delay(350)
+            loadOrders(page = 1, refresh = false)
+        }
+    }
+
+    fun updateOrderFilter(status: String = _ordersState.value.statusFilter, sortBy: String = _ordersState.value.sortBy, sortDir: String = _ordersState.value.sortDir) {
+        _ordersState.update { it.copy(statusFilter = status, sortBy = sortBy, sortDir = sortDir) }
+        loadOrders(page = 1, refresh = false)
+    }
+
+    fun loadOrders(page: Int = 1, refresh: Boolean = false) {
+        val store = activeStore.value ?: return
+        val s = _ordersState.value
+        viewModelScope.launch {
+            _ordersState.update {
+                it.copy(
+                    isLoading = page == 1 && !refresh && it.items.isEmpty(),
+                    isRefreshing = refresh,
+                    isLoadingMore = page > 1,
+                    error = if (page == 1) null else it.error,
+                )
+            }
+            when (
+                val res = container.repository.getOrders(
+                    store = store,
+                    page = page,
+                    status = s.statusFilter,
+                    search = s.searchQuery,
+                    orderBy = s.sortBy,
+                    orderDir = s.sortDir,
+                )
+            ) {
+                is AppResult.Success -> _ordersState.update {
+                    it.copy(
+                        items = if (page == 1) res.data else (it.items + res.data).distinctBy { o -> o.id },
+                        page = page,
+                        totalPages = res.totalPages.coerceAtLeast(1),
+                        totalItems = res.totalItems,
+                        isLoading = false,
+                        isRefreshing = false,
+                        isLoadingMore = false,
+                        error = null,
+                    )
+                }
+                is AppResult.Error -> _ordersState.update {
+                    it.copy(isLoading = false, isRefreshing = false, isLoadingMore = false, error = res.error)
+                }
+            }
+        }
+    }
+
+    fun updateOrderStatus(orderId: Long, newStatus: String, onDone: (Order?) -> Unit) {
+        val store = activeStore.value ?: return
+        viewModelScope.launch {
+            when (val res = container.repository.updateOrderStatus(store, orderId, newStatus)) {
+                is AppResult.Success -> {
+                    _ordersState.update { st ->
+                        st.copy(items = st.items.map { if (it.id == orderId) res.data else it })
+                    }
+                    loadDashboard(refresh = false)
+                    emitMessage(if (settings.value.language == AppLanguage.FA) "وضعیت سفارش به‌روزرسانی شد." else "Order status updated.")
+                    onDone(res.data)
+                }
+                is AppResult.Error -> {
+                    emitMessage(res.error.message(settings.value.language))
+                    onDone(null)
+                }
+            }
+        }
+    }
+
+    fun deleteOrder(orderId: Long, onSuccess: () -> Unit) {
+        val store = activeStore.value ?: return
+        viewModelScope.launch {
+            when (val res = container.repository.deleteOrder(store, orderId)) {
+                is AppResult.Success -> {
+                    _ordersState.update { st -> st.copy(items = st.items.filterNot { it.id == orderId }) }
+                    emitMessage(if (settings.value.language == AppLanguage.FA) "سفارش حذف شد." else "Order deleted.")
+                    onSuccess()
+                }
+                is AppResult.Error -> emitMessage(res.error.message(settings.value.language))
+            }
+        }
+    }
+
+    // ---------------- Products ----------------
+    fun updateProductSearch(query: String) {
+        _productsState.update { it.copy(searchQuery = query) }
+        productSearchJob?.cancel()
+        productSearchJob = viewModelScope.launch {
+            delay(350)
+            loadProducts(page = 1, refresh = false)
+        }
+    }
+
+    fun updateProductFilters(
+        status: String = _productsState.value.statusFilter,
+        stock: String = _productsState.value.stockFilter,
+        categoryId: Long? = _productsState.value.categoryFilter,
+        sortBy: String = _productsState.value.sortBy,
+        sortDir: String = _productsState.value.sortDir,
+    ) {
+        _productsState.update {
+            it.copy(statusFilter = status, stockFilter = stock, categoryFilter = categoryId, sortBy = sortBy, sortDir = sortDir)
+        }
+        loadProducts(page = 1, refresh = false)
+    }
+
+    fun loadProducts(page: Int = 1, refresh: Boolean = false) {
+        val store = activeStore.value ?: return
+        val s = _productsState.value
+        viewModelScope.launch {
+            _productsState.update {
+                it.copy(
+                    isLoading = page == 1 && !refresh && it.items.isEmpty(),
+                    isRefreshing = refresh,
+                    isLoadingMore = page > 1,
+                    error = if (page == 1) null else it.error,
+                )
+            }
+            when (
+                val res = container.repository.getProducts(
+                    store = store,
+                    page = page,
+                    perPage = 25,
+                    search = s.searchQuery,
+                    categoryId = s.categoryFilter,
+                    status = s.statusFilter,
+                    stockStatus = s.stockFilter,
+                    orderBy = s.sortBy,
+                    orderDir = s.sortDir,
+                )
+            ) {
+                is AppResult.Success -> _productsState.update {
+                    it.copy(
+                        items = if (page == 1) res.data else (it.items + res.data).distinctBy { p -> p.id },
+                        page = page,
+                        totalPages = res.totalPages.coerceAtLeast(1),
+                        totalItems = res.totalItems,
+                        isLoading = false,
+                        isRefreshing = false,
+                        isLoadingMore = false,
+                        error = null,
+                    )
+                }
+                is AppResult.Error -> _productsState.update {
+                    it.copy(isLoading = false, isRefreshing = false, isLoadingMore = false, error = res.error)
+                }
+            }
+        }
+    }
+
+    fun quickAdjustStock(product: Product, newQuantity: Int, onDone: (Boolean) -> Unit = {}) {
+        val store = activeStore.value ?: return
+        val safeQty = newQuantity.coerceAtLeast(0)
+        val payload = mapOf(
+            "manage_stock" to true,
+            "stock_quantity" to safeQty,
+            "stock_status" to if (safeQty > 0) "instock" else "outofstock",
+        )
+        viewModelScope.launch {
+            when (val res = container.repository.saveProduct(store, product.id, payload)) {
+                is AppResult.Success -> {
+                    _productsState.update { st ->
+                        st.copy(items = st.items.map { if (it.id == product.id) res.data else it })
+                    }
+                    emitMessage(if (settings.value.language == AppLanguage.FA) "موجودی ${product.name} ذخیره شد." else "Stock updated.")
+                    onDone(true)
+                }
+                is AppResult.Error -> {
+                    emitMessage(res.error.message(settings.value.language))
+                    onDone(false)
+                }
+            }
+        }
+    }
+
+    fun deleteProduct(productId: Long, onSuccess: () -> Unit) {
+        val store = activeStore.value ?: return
+        viewModelScope.launch {
+            when (val res = container.repository.deleteProduct(store, productId)) {
+                is AppResult.Success -> {
+                    _productsState.update { st -> st.copy(items = st.items.filterNot { it.id == productId }) }
+                    emitMessage(if (settings.value.language == AppLanguage.FA) "محصول حذف شد." else "Product deleted.")
+                    onSuccess()
+                }
+                is AppResult.Error -> emitMessage(res.error.message(settings.value.language))
+            }
+        }
+    }
+
+    // ---------------- Customers ----------------
+    fun updateCustomerSearch(query: String) {
+        _customersState.update { it.copy(searchQuery = query) }
+        customerSearchJob?.cancel()
+        customerSearchJob = viewModelScope.launch {
+            delay(350)
+            loadCustomers(page = 1, refresh = false)
+        }
+    }
+
+    fun loadCustomers(page: Int = 1, refresh: Boolean = false) {
+        val store = activeStore.value ?: return
+        val s = _customersState.value
+        viewModelScope.launch {
+            _customersState.update {
+                it.copy(
+                    isLoading = page == 1 && !refresh && it.items.isEmpty(),
+                    isRefreshing = refresh,
+                    isLoadingMore = page > 1,
+                    error = if (page == 1) null else it.error,
+                )
+            }
+            when (val res = container.repository.getCustomers(store, page = page, search = s.searchQuery)) {
+                is AppResult.Success -> _customersState.update {
+                    it.copy(
+                        items = if (page == 1) res.data else (it.items + res.data).distinctBy { c -> c.id },
+                        page = page,
+                        totalPages = res.totalPages.coerceAtLeast(1),
+                        totalItems = res.totalItems,
+                        isLoading = false,
+                        isRefreshing = false,
+                        isLoadingMore = false,
+                        error = null,
+                    )
+                }
+                is AppResult.Error -> _customersState.update {
+                    it.copy(isLoading = false, isRefreshing = false, isLoadingMore = false, error = res.error)
+                }
+            }
+        }
+    }
+
+    // ---------------- Coupons, Categories, Reviews, System ----------------
+    fun loadCoupons(search: String = "") {
+        val store = activeStore.value ?: return
+        viewModelScope.launch {
+            _couponsState.update { it.copy(isLoading = true, error = null, searchQuery = search) }
+            when (val res = container.repository.getCoupons(store, search = search)) {
+                is AppResult.Success -> _couponsState.update { it.copy(items = res.data, isLoading = false, totalItems = res.totalItems) }
+                is AppResult.Error -> _couponsState.update { it.copy(isLoading = false, error = res.error) }
+            }
+        }
+    }
+
+    fun loadCategories() {
+        val store = activeStore.value ?: return
+        viewModelScope.launch {
+            when (val res = container.repository.getCategories(store)) {
+                is AppResult.Success -> _categories.value = res.data
+                is AppResult.Error -> Unit
+            }
+        }
+    }
+
+    fun loadReviews(status: String? = null) {
+        val store = activeStore.value ?: return
+        viewModelScope.launch {
+            _reviewsState.update { it.copy(isLoading = true, error = null, statusFilter = status ?: "any") }
+            when (val res = container.repository.getReviews(store, status = status?.takeIf { it != "any" })) {
+                is AppResult.Success -> _reviewsState.update { it.copy(items = res.data, isLoading = false) }
+                is AppResult.Error -> _reviewsState.update { it.copy(isLoading = false, error = res.error) }
+            }
+        }
+    }
+
+    fun loadShippingClassesAndSystemInfo() {
+        val store = activeStore.value ?: return
+        viewModelScope.launch {
+            when (val res = container.repository.getShippingClasses(store)) {
+                is AppResult.Success -> _shippingClasses.value = res.data
+                is AppResult.Error -> Unit
+            }
+            when (val res = container.repository.getSystemInfo(store)) {
+                is AppResult.Success -> _systemInfo.value = res.data
+                is AppResult.Error -> Unit
+            }
+        }
+    }
+
+    // ---------------- Settings ----------------
+    fun setLanguage(lang: AppLanguage) { viewModelScope.launch { container.preferences.setLanguage(lang) } }
+    fun setCalendarType(type: CalendarType) { viewModelScope.launch { container.preferences.setCalendarType(type) } }
+    fun setThemeMode(mode: ThemeMode) { viewModelScope.launch { container.preferences.setThemeMode(mode) } }
+    fun setConvertIrrToToman(enabled: Boolean) { viewModelScope.launch { container.preferences.setConvertIrrToToman(enabled) } }
+    fun setBiometricLock(enabled: Boolean) { viewModelScope.launch { container.preferences.setBiometricLockEnabled(enabled) } }
+    fun setLowStockThreshold(threshold: Int) { viewModelScope.launch { container.preferences.setLowStockThreshold(threshold) } }
+    fun setNotificationSettings(enabled: Boolean, intervalMinutes: Int) {
+        viewModelScope.launch {
+            container.preferences.setNotificationsEnabled(enabled)
+            container.preferences.setNotificationIntervalMinutes(intervalMinutes)
+        }
+    }
+
+    fun clearActiveStoreCache() {
+        val store = activeStore.value ?: return
+        viewModelScope.launch {
+            container.repository.clearStoreCache(store.id)
+            emitMessage(if (settings.value.language == AppLanguage.FA) "حافظه موقت این فروشگاه پاک شد." else "Store cache cleared.")
+        }
+    }
+}

@@ -1,0 +1,176 @@
+package com.example
+
+import com.example.core.common.AppResult
+import com.example.core.common.CurrencyFormatter
+import com.example.core.common.UrlValidator
+import com.example.core.localization.AppLanguage
+import com.example.core.localization.CalendarType
+import com.example.core.localization.JalaliCalendar
+import com.example.core.localization.PersianNumbers
+import com.example.core.network.WooNetworkFactory
+import com.example.core.network.safeGetCall
+import com.example.domain.model.Address
+import com.example.domain.model.DateRangeFilter
+import com.example.domain.model.Order
+import com.example.domain.model.OrderLineItem
+import com.example.domain.usecase.AnalyticsCalculator
+import kotlinx.coroutines.test.runTest
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.Assert.*
+import org.junit.Test
+import java.math.BigDecimal
+import java.time.LocalDate
+import java.time.ZoneId
+
+class WooManagerUnitTests {
+
+    @Test
+    fun urlValidator_rejectsHttpAndLocalhost_andNormalizesHttps() {
+        assertFalse(UrlValidator.normalizeStoreUrl("http://shop.example.com").isValid)
+        assertFalse(UrlValidator.normalizeStoreUrl("https://localhost/shop").isValid)
+        assertFalse(UrlValidator.normalizeStoreUrl("https://127.0.0.1/shop").isValid)
+        assertFalse(UrlValidator.normalizeStoreUrl("").isValid)
+
+        val valid = UrlValidator.normalizeStoreUrl("shop.example.com/wp-json/wc/v3/")
+        assertTrue(valid.isValid)
+        assertEquals("https://shop.example.com/", valid.normalizedBaseUrl)
+    }
+
+    @Test
+    fun urlValidator_sameOriginCheck_protectsCredentials() {
+        assertTrue(UrlValidator.isSameOrigin("https://myshop.com/", "https://myshop.com/wp-json/wc/v3/orders"))
+        assertFalse(UrlValidator.isSameOrigin("https://myshop.com/", "https://evil.com/wp-json/wc/v3/orders"))
+        assertFalse(UrlValidator.isSameOrigin("https://myshop.com/", "http://myshop.com/wp-json/wc/v3/orders"))
+    }
+
+    @Test
+    fun currencyFormatter_handlesIrrToTomanExplicitly() {
+        val irrAsToman = CurrencyFormatter.format(
+            amount = BigDecimal("2500000"),
+            storeCurrencyCode = "IRR",
+            convertIrrToToman = true,
+            language = AppLanguage.FA,
+        )
+        assertEquals("۲۵۰,۰۰۰ تومان", irrAsToman)
+
+        val irrRaw = CurrencyFormatter.format(
+            amount = BigDecimal("2500000"),
+            storeCurrencyCode = "IRR",
+            convertIrrToToman = false,
+            language = AppLanguage.FA,
+        )
+        assertEquals("۲,۵۰۰,۰۰۰ ریال", irrRaw)
+
+        val usd = CurrencyFormatter.format(
+            amount = BigDecimal("49.50"),
+            storeCurrencyCode = "USD",
+            convertIrrToToman = true,
+            language = AppLanguage.EN,
+        )
+        assertEquals("$49.50", usd)
+    }
+
+    @Test
+    fun jalaliCalendar_convertsKnownDateAccurately() {
+        // 2025-03-21 is 1 Farvardin 1404
+        val j = JalaliCalendar.gregorianToJalali(2025, 3, 21)
+        assertEquals(1404, j.year)
+        assertEquals(1, j.month)
+        assertEquals(1, j.day)
+
+        val formatted = JalaliCalendar.format(LocalDate.of(2025, 3, 21), CalendarType.JALALI, AppLanguage.FA)
+        assertTrue(formatted.contains("فروردین"))
+        assertEquals("۱۲۳۴", PersianNumbers.toPersian("1234"))
+    }
+
+    @Test
+    fun analyticsCalculator_separatesGrossNetTaxShippingDiscountRefund() {
+        val now = LocalDate.of(2026, 12, 19)
+        val orders = listOf(
+            Order(
+                id = 1, number = "101", status = "completed", currency = "IRR",
+                dateCreated = "2026-12-19T10:00:00", dateModified = "",
+                total = BigDecimal("120000"), subtotal = BigDecimal("100000"),
+                discountTotal = BigDecimal("10000"), shippingTotal = BigDecimal("15000"),
+                totalTax = BigDecimal("5000"), customerId = 10,
+                billing = Address(), shipping = Address(),
+                paymentMethod = "zarinpal", paymentMethodTitle = "ZarinPal",
+                shippingMethodTitle = "Post", customerNote = "",
+                lineItems = listOf(OrderLineItem(name = "Item A", productId = 1, quantity = 2, total = BigDecimal("100000"))),
+                refunds = emptyList(), totalRefunded = BigDecimal.ZERO,
+            ),
+            Order(
+                id = 2, number = "102", status = "cancelled", currency = "IRR",
+                dateCreated = "2026-12-19T12:00:00", dateModified = "",
+                total = BigDecimal("999999"), subtotal = BigDecimal("999999"),
+                discountTotal = BigDecimal.ZERO, shippingTotal = BigDecimal.ZERO,
+                totalTax = BigDecimal.ZERO, customerId = 0,
+                billing = Address(), shipping = Address(),
+                paymentMethod = "", paymentMethodTitle = "", shippingMethodTitle = "",
+                customerNote = "", lineItems = emptyList(), refunds = emptyList(), totalRefunded = BigDecimal.ZERO,
+            ),
+        )
+        val metrics = AnalyticsCalculator.computeDashboard(
+            orders = orders,
+            productsCount = 10,
+            outOfStockCount = 2,
+            lowStockCount = 1,
+            customersCount = 5,
+            filter = DateRangeFilter.TODAY,
+            zoneId = ZoneId.of("UTC"),
+            calendarType = CalendarType.GREGORIAN,
+            language = AppLanguage.EN,
+            nowDate = now,
+        )
+        assertEquals(BigDecimal("120000"), metrics.grossSales)
+        assertEquals(BigDecimal("100000"), metrics.netSales)
+        assertEquals(BigDecimal("5000"), metrics.taxTotal)
+        assertEquals(BigDecimal("15000"), metrics.shippingTotal)
+        assertEquals(BigDecimal("10000"), metrics.discountTotal)
+        assertEquals(1, metrics.completedCount)
+        assertEquals(1, metrics.cancelledCount)
+        assertEquals(2, metrics.ordersCount)
+    }
+
+    @Test
+    fun mockWebServer_parsesPaginationHeadersAndHtmlError() = runTest {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "application/json")
+                .addHeader("X-WP-Total", "42")
+                .addHeader("X-WP-TotalPages", "3")
+                .setBody("""[{"id":1,"number":"1001","status":"processing","total":"50000"}]""")
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(403)
+                .addHeader("Content-Type", "text/html")
+                .setBody("<!doctype html><html><body>Firewall Blocked</body></html>")
+        )
+        server.start()
+        try {
+            val api = WooNetworkFactory.createWooApiForTesting(server.url("/").toString(), "ck_test", "cs_test")
+
+            val ok = safeGetCall(maxRetries = 0) { api.getOrders(page = 1, perPage = 20) }
+            assertTrue(ok is AppResult.Success)
+            val success = ok as AppResult.Success
+            assertEquals(42, success.totalItems)
+            assertEquals(3, success.totalPages)
+            assertEquals("1001", success.data.first().number)
+            val sentAuth = server.takeRequest().getHeader("Authorization")
+            assertNotNull(sentAuth)
+            assertTrue(sentAuth!!.startsWith("Basic "))
+
+            val htmlErr = safeGetCall(maxRetries = 0) { api.getOrders(page = 1, perPage = 20) }
+            assertTrue(htmlErr is AppResult.Error)
+            val err = (htmlErr as AppResult.Error).error
+            assertTrue(err.messageFa.contains("HTML"))
+            assertTrue(err.hintFa.contains("ModSecurity"))
+        } finally {
+            server.shutdown()
+        }
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "WooManager",
+  "description": "اپلیکیشن بومی اندروید برای مدیریت حرفه‌ای فروشگاه‌های ووکامرسی از طریق WooCommerce REST API v3",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

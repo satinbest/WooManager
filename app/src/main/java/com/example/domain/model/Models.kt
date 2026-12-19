@@ -1,0 +1,314 @@
+package com.example.domain.model
+
+import java.math.BigDecimal
+
+enum class ApiPermission {
+    READ_ONLY,
+    READ_WRITE,
+}
+
+data class StoreConnection(
+    val id: String,
+    val name: String,
+    val baseUrl: String,
+    val consumerKey: String,
+    val consumerSecret: String,
+    val wpUsername: String = "",
+    val wpAppPassword: String = "",
+    val permission: ApiPermission = ApiPermission.READ_WRITE,
+    val currencyCode: String = "IRR",
+    val timezone: String = "UTC",
+    val wcVersion: String = "",
+    val lastSyncTimestamp: Long = 0L,
+) {
+    val canWrite: Boolean get() = permission == ApiPermission.READ_WRITE
+    val canUploadWpMedia: Boolean get() = wpUsername.isNotBlank() && wpAppPassword.isNotBlank()
+}
+
+data class Address(
+    val firstName: String = "",
+    val lastName: String = "",
+    val company: String = "",
+    val address1: String = "",
+    val address2: String = "",
+    val city: String = "",
+    val state: String = "",
+    val postcode: String = "",
+    val country: String = "",
+    val email: String = "",
+    val phone: String = "",
+) {
+    val fullName: String get() = "$firstName $lastName".trim()
+    val formattedAddress: String
+        get() = listOf(address1, address2, city, state, postcode, country)
+            .filter { it.isNotBlank() }
+            .joinToString("، ")
+}
+
+data class OrderLineItem(
+    val id: Long = 0,
+    val name: String,
+    val productId: Long,
+    val variationId: Long = 0,
+    val quantity: Int,
+    val subtotal: BigDecimal = BigDecimal.ZERO,
+    val total: BigDecimal = BigDecimal.ZERO,
+    val sku: String = "",
+    val price: BigDecimal = BigDecimal.ZERO,
+    val imageUrl: String = "",
+)
+
+data class OrderRefundSummary(
+    val id: Long,
+    val reason: String,
+    val total: BigDecimal,
+)
+
+data class OrderNote(
+    val id: Long,
+    val author: String,
+    val note: String,
+    val dateCreated: String,
+    val customerNote: Boolean,
+)
+
+data class Order(
+    val id: Long,
+    val number: String,
+    val status: String,
+    val currency: String,
+    val dateCreated: String,
+    val dateModified: String,
+    val total: BigDecimal,
+    val subtotal: BigDecimal,
+    val discountTotal: BigDecimal,
+    val shippingTotal: BigDecimal,
+    val totalTax: BigDecimal,
+    val customerId: Long,
+    val billing: Address,
+    val shipping: Address,
+    val paymentMethod: String,
+    val paymentMethodTitle: String,
+    val shippingMethodTitle: String,
+    val customerNote: String,
+    val lineItems: List<OrderLineItem>,
+    val refunds: List<OrderRefundSummary>,
+    val totalRefunded: BigDecimal,
+) {
+    val isGuest: Boolean get() = customerId == 0L
+    val customerDisplayName: String
+        get() = billing.fullName.ifBlank { shipping.fullName }.ifBlank { billing.email }.ifBlank { "مهمان" }
+}
+
+data class ProductImage(
+    val id: Long = 0,
+    val src: String = "",
+    val name: String = "",
+    val alt: String = "",
+)
+
+data class ProductCategory(
+    val id: Long,
+    val name: String,
+    val slug: String = "",
+    val parent: Long = 0,
+    val count: Int = 0,
+    val description: String = "",
+)
+
+data class ProductTag(
+    val id: Long,
+    val name: String,
+    val slug: String = "",
+    val count: Int = 0,
+)
+
+data class ProductAttribute(
+    val id: Long,
+    val name: String,
+    val options: List<String> = emptyList(),
+    val visible: Boolean = true,
+    val variation: Boolean = false,
+)
+
+data class ProductVariation(
+    val id: Long,
+    val sku: String,
+    val price: String,
+    val regularPrice: String,
+    val salePrice: String,
+    val manageStock: Boolean,
+    val stockQuantity: Int?,
+    val stockStatus: String,
+    val imageUrl: String,
+    val attributesSummary: String,
+)
+
+data class Product(
+    val id: Long,
+    val name: String,
+    val slug: String = "",
+    val type: String = "simple", // simple, variable, grouped, external
+    val status: String = "publish", // publish, draft, pending, private
+    val sku: String = "",
+    val price: String = "",
+    val regularPrice: String = "",
+    val salePrice: String = "",
+    val dateOnSaleFrom: String? = null,
+    val dateOnSaleTo: String? = null,
+    val description: String = "",
+    val shortDescription: String = "",
+    val manageStock: Boolean = false,
+    val stockQuantity: Int? = null,
+    val stockStatus: String = "instock", // instock, outofstock, onbackorder
+    val backorders: String = "no", // no, notify, yes
+    val weight: String = "",
+    val length: String = "",
+    val width: String = "",
+    val height: String = "",
+    val virtual: Boolean = false,
+    val downloadable: Boolean = false,
+    val externalUrl: String = "",
+    val buttonText: String = "",
+    val totalSales: Int = 0,
+    val averageRating: String = "0",
+    val ratingCount: Int = 0,
+    val images: List<ProductImage> = emptyList(),
+    val categories: List<ProductCategory> = emptyList(),
+    val tags: List<ProductTag> = emptyList(),
+    val attributes: List<ProductAttribute> = emptyList(),
+    val variations: List<Long> = emptyList(),
+    val upsellIds: List<Long> = emptyList(),
+    val crossSellIds: List<Long> = emptyList(),
+    val dateModified: String = "",
+) {
+    val primaryImageUrl: String get() = images.firstOrNull()?.src.orEmpty()
+}
+
+data class Customer(
+    val id: Long,
+    val email: String,
+    val firstName: String,
+    val lastName: String,
+    val username: String,
+    val billing: Address,
+    val shipping: Address,
+    val ordersCount: Int,
+    val totalSpent: BigDecimal,
+    val dateCreated: String,
+    val avatarUrl: String = "",
+) {
+    val fullName: String get() = "$firstName $lastName".trim().ifBlank { username.ifBlank { email } }
+}
+
+data class Coupon(
+    val id: Long,
+    val code: String,
+    val amount: String,
+    val discountType: String, // percent, fixed_cart, fixed_product
+    val description: String,
+    val dateExpires: String?,
+    val usageCount: Int,
+    val usageLimit: Int?,
+    val usageLimitPerUser: Int?,
+    val minimumAmount: String,
+    val maximumAmount: String,
+    val productIds: List<Long>,
+    val categoryIds: List<Long>,
+    val freeShipping: Boolean,
+    val individualUse: Boolean,
+)
+
+data class ProductReview(
+    val id: Long,
+    val productId: Long,
+    val productName: String,
+    val reviewer: String,
+    val reviewerEmail: String,
+    val review: String,
+    val rating: Int,
+    val status: String, // approved, hold, spam, trash
+    val dateCreated: String,
+)
+
+data class ShippingClass(
+    val id: Long,
+    val name: String,
+    val slug: String,
+    val description: String,
+    val count: Int,
+)
+
+data class StoreSystemInfo(
+    val wcVersion: String,
+    val wpVersion: String,
+    val phpVersion: String,
+    val serverSoftware: String,
+    val memoryLimit: String,
+    val httpsEnabled: Boolean,
+    val timezone: String,
+    val currencyCode: String,
+)
+
+enum class DateRangeFilter(val labelFa: String, val labelEn: String) {
+    TODAY("امروز", "Today"),
+    YESTERDAY("دیروز", "Yesterday"),
+    LAST_7_DAYS("۷ روز گذشته", "Last 7 Days"),
+    LAST_30_DAYS("۳۰ روز گذشته", "Last 30 Days"),
+    THIS_MONTH("ماه جاری", "This Month"),
+    THIS_YEAR("سال جاری", "This Year"),
+    CUSTOM("بازه سفارشی", "Custom"),
+}
+
+data class SalesBucket(
+    val label: String,
+    val grossSales: BigDecimal,
+    val netSales: BigDecimal,
+    val ordersCount: Int,
+)
+
+data class TopSellerItem(
+    val productId: Long,
+    val name: String,
+    val quantity: Int,
+    val total: BigDecimal,
+)
+
+data class DashboardMetrics(
+    val grossSales: BigDecimal = BigDecimal.ZERO,
+    val netSales: BigDecimal = BigDecimal.ZERO,
+    val taxTotal: BigDecimal = BigDecimal.ZERO,
+    val shippingTotal: BigDecimal = BigDecimal.ZERO,
+    val discountTotal: BigDecimal = BigDecimal.ZERO,
+    val refundsTotal: BigDecimal = BigDecimal.ZERO,
+    val previousPeriodNetSales: BigDecimal = BigDecimal.ZERO,
+    val todaySales: BigDecimal = BigDecimal.ZERO,
+    val yesterdaySales: BigDecimal = BigDecimal.ZERO,
+    val weekSales: BigDecimal = BigDecimal.ZERO,
+    val monthSales: BigDecimal = BigDecimal.ZERO,
+    val ordersCount: Int = 0,
+    val pendingCount: Int = 0,
+    val processingCount: Int = 0,
+    val onHoldCount: Int = 0,
+    val completedCount: Int = 0,
+    val cancelledCount: Int = 0,
+    val refundedCount: Int = 0,
+    val failedCount: Int = 0,
+    val averageOrderValue: BigDecimal = BigDecimal.ZERO,
+    val productsCount: Int = 0,
+    val outOfStockCount: Int = 0,
+    val lowStockCount: Int = 0,
+    val customersCount: Int = 0,
+    val salesSeries: List<SalesBucket> = emptyList(),
+    val topProducts: List<TopSellerItem> = emptyList(),
+    val latestOrders: List<Order> = emptyList(),
+    val lastUpdatedAt: Long = 0L,
+    val fromCache: Boolean = false,
+) {
+    val comparisonPercent: Double?
+        get() {
+            if (previousPeriodNetSales <= BigDecimal.ZERO) return null
+            val diff = netSales.subtract(previousPeriodNetSales)
+            return diff.toDouble() / previousPeriodNetSales.toDouble() * 100.0
+        }
+}
