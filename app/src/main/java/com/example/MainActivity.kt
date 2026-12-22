@@ -3,6 +3,16 @@ package com.example
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -10,12 +20,14 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -86,6 +98,7 @@ class MainActivity : FragmentActivity() {
                 },
             )
             val settings by viewModel.settings.collectAsStateWithLifecycle()
+            val isSettingsLoaded by viewModel.isSettingsLoaded.collectAsStateWithLifecycle()
             val stores by viewModel.stores.collectAsStateWithLifecycle()
             val isUnlocked by viewModel.isUnlocked.collectAsStateWithLifecycle()
 
@@ -135,35 +148,95 @@ class MainActivity : FragmentActivity() {
                         }
                     }
 
-                    if (settings.biometricLockEnabled && !isUnlocked && stores.isNotEmpty()) {
-                        LaunchedEffect(Unit) {
-                            if (BiometricLockHelper.canAuthenticate(this@MainActivity)) {
-                                BiometricLockHelper.authenticate(
-                                    activity = this@MainActivity,
-                                    onSuccess = { viewModel.unlockApp() },
-                                    onError = {},
+                    val gateState = when {
+                        !isSettingsLoaded -> "loading"
+                        settings.biometricLockEnabled && !isUnlocked && stores.isNotEmpty() -> "locked"
+                        stores.isEmpty() -> "connect"
+                        else -> "main"
+                    }
+
+                    AnimatedContent(
+                        targetState = gateState,
+                        transitionSpec = {
+                            (fadeIn(tween(280, easing = FastOutSlowInEasing)) +
+                                scaleIn(initialScale = 0.97f, animationSpec = tween(280, easing = FastOutSlowInEasing))) togetherWith
+                                fadeOut(tween(180))
+                        },
+                        label = "root_gate",
+                    ) { state ->
+                        when (state) {
+                            "loading" -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(MaterialTheme.colorScheme.background),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator()
+                                }
+                            }
+                            "locked" -> {
+                                var biometricError by remember { mutableStateOf<String?>(null) }
+                                val isFa = settings.language.isRtl
+                                LaunchedEffect(Unit) {
+                                    delay(200) // Ensure window focus before BiometricPrompt on Xiaomi/Samsung
+                                    if (BiometricLockHelper.canAuthenticate(this@MainActivity)) {
+                                        BiometricLockHelper.authenticate(
+                                            activity = this@MainActivity,
+                                            isFa = isFa,
+                                            onSuccess = {
+                                                biometricError = null
+                                                viewModel.unlockApp()
+                                            },
+                                            onError = { err -> biometricError = err },
+                                        )
+                                    } else {
+                                        viewModel.emitMessage(
+                                            if (isFa) "قفل بیومتریک روی دستگاه فعال نیست؛ قفل برنامه باز شد."
+                                            else "Biometric/device lock unavailable; app unlocked."
+                                        )
+                                        viewModel.unlockApp()
+                                    }
+                                }
+                                BiometricLockScreen(
+                                    isFa = isFa,
+                                    errorMessage = biometricError,
+                                    onUnlockClick = {
+                                        biometricError = null
+                                        if (BiometricLockHelper.canAuthenticate(this@MainActivity)) {
+                                            BiometricLockHelper.authenticate(
+                                                activity = this@MainActivity,
+                                                isFa = isFa,
+                                                onSuccess = {
+                                                    biometricError = null
+                                                    viewModel.unlockApp()
+                                                },
+                                                onError = { err -> biometricError = err },
+                                            )
+                                        } else {
+                                            biometricError = if (isFa) {
+                                                "قفل صفحه یا اثر انگشت در تنظیمات گوشی فعال نشده است."
+                                            } else {
+                                                "No fingerprint or screen lock configured on this device."
+                                            }
+                                        }
+                                    },
                                 )
-                            } else {
-                                viewModel.unlockApp()
+                            }
+                            "connect" -> {
+                                StoreConnectScreen(
+                                    viewModel = viewModel,
+                                    onConnected = {},
+                                )
+                            }
+                            else -> {
+                                WooMainShell(
+                                    viewModel = viewModel,
+                                    snackbarHostState = snackbarHostState,
+                                    isRtl = settings.language.isRtl,
+                                )
                             }
                         }
-                        BiometricLockScreen(
-                            isFa = settings.language.isRtl,
-                            onUnlockClick = {
-                                BiometricLockHelper.authenticate(
-                                    activity = this@MainActivity,
-                                    onSuccess = { viewModel.unlockApp() },
-                                    onError = { err -> viewModel.emitMessage(err) },
-                                )
-                            },
-                        )
-                    } else if (stores.isEmpty()) {
-                        StoreConnectScreen(
-                            viewModel = viewModel,
-                            onConnected = {},
-                        )
-                    } else {
-                        WooMainShell(viewModel = viewModel, snackbarHostState = snackbarHostState)
                     }
                 }
             }
@@ -175,6 +248,7 @@ class MainActivity : FragmentActivity() {
 private fun WooMainShell(
     viewModel: WooAppViewModel,
     snackbarHostState: SnackbarHostState,
+    isRtl: Boolean,
 ) {
     val strings = LocalAppStrings.current
     val navController = rememberNavController()
@@ -248,10 +322,27 @@ private fun WooMainShell(
                     }
                 },
             ) { innerPadding ->
+                val dir = if (isRtl) -1 else 1
                 NavHost(
                     navController = navController,
                     startDestination = WooRoutes.DASHBOARD,
                     modifier = Modifier.fillMaxSize().padding(innerPadding),
+                    enterTransition = {
+                        fadeIn(tween(260, easing = FastOutSlowInEasing)) +
+                            slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 12 * dir }
+                    },
+                    exitTransition = {
+                        fadeOut(tween(180)) +
+                            slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 16 * dir }
+                    },
+                    popEnterTransition = {
+                        fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                            slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 12 * dir }
+                    },
+                    popExitTransition = {
+                        fadeOut(tween(180)) +
+                            slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 14 * dir }
+                    },
                 ) {
                     composable(WooRoutes.DASHBOARD) {
                         DashboardScreen(

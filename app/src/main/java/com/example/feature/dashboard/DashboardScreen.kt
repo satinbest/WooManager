@@ -1,5 +1,11 @@
 package com.example.feature.dashboard
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -16,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -31,6 +38,7 @@ import com.example.core.localization.LocalAppStrings
 import com.example.core.localization.PersianNumbers
 import com.example.domain.model.DateRangeFilter
 import com.example.domain.model.Order
+import com.example.domain.model.OrderStatusHelper
 import com.example.ui.WooAppViewModel
 import com.example.ui.theme.*
 import java.time.ZoneId
@@ -50,8 +58,12 @@ fun DashboardScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val store by viewModel.activeStore.collectAsStateWithLifecycle()
     val state by viewModel.dashboardState.collectAsStateWithLifecycle()
+    val orderStatuses by viewModel.orderStatuses.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isFa = settings.language == AppLanguage.FA
+    val statusLabels = remember(orderStatuses) {
+        orderStatuses.associate { OrderStatusHelper.normalizeSlug(it.slug) to it.label }
+    }
     val currency = store?.currencyCode ?: "IRR"
     val toToman = settings.convertIrrToToman
     val metrics = state.metrics
@@ -141,11 +153,27 @@ fun DashboardScreen(
                         ) {
                             Icon(Icons.Outlined.Storefront, contentDescription = strings.moreStores)
                         }
+                        val refreshRotation = if (state.isRefreshing) {
+                            val inf = rememberInfiniteTransition(label = "dash_refresh")
+                            inf.animateFloat(
+                                initialValue = 0f,
+                                targetValue = 360f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(850, easing = LinearEasing),
+                                    repeatMode = RepeatMode.Restart,
+                                ),
+                                label = "refresh_spin",
+                            ).value
+                        } else 0f
                         IconButton(
                             onClick = { viewModel.loadDashboard(refresh = true) },
                             modifier = Modifier.testTag("refresh_dashboard_button"),
                         ) {
-                            Icon(Icons.Outlined.Refresh, contentDescription = strings.retry)
+                            Icon(
+                                Icons.Outlined.Refresh,
+                                contentDescription = strings.retry,
+                                modifier = Modifier.rotate(refreshRotation),
+                            )
                         }
                     }
                 }
@@ -367,13 +395,23 @@ fun DashboardScreen(
                                 onActionClick = onNavigateOrders,
                             )
                             Spacer(Modifier.height(10.dp))
-                            val segments = listOf(
-                                DonutSegment(if (isFa) "در انتظار پرداخت" else "Pending", metrics.pendingCount.toFloat(), StatusPending),
-                                DonutSegment(if (isFa) "در حال انجام" else "Processing", metrics.processingCount.toFloat(), StatusProcessing),
-                                DonutSegment(if (isFa) "تکمیل‌شده" else "Completed", metrics.completedCount.toFloat(), StatusCompleted),
-                                DonutSegment(if (isFa) "لغوشده" else "Cancelled", metrics.cancelledCount.toFloat(), StatusCancelled),
-                                DonutSegment(if (isFa) "مستردشده" else "Refunded", metrics.refundedCount.toFloat(), StatusRefunded),
-                            )
+                            val segments = if (metrics.statusCounts.isNotEmpty()) {
+                                metrics.statusCounts.entries
+                                    .filter { it.value > 0 }
+                                    .sortedByDescending { it.value }
+                                    .map { (slug, count) ->
+                                        val (label, color) = orderStatusStyle(slug, isFa, statusLabels[slug])
+                                        DonutSegment(label, count.toFloat(), color)
+                                    }
+                            } else {
+                                listOf(
+                                    DonutSegment(if (isFa) "در انتظار پرداخت" else "Pending", metrics.pendingCount.toFloat(), StatusPending),
+                                    DonutSegment(if (isFa) "در حال انجام" else "Processing", metrics.processingCount.toFloat(), StatusProcessing),
+                                    DonutSegment(if (isFa) "تکمیل‌شده" else "Completed", metrics.completedCount.toFloat(), StatusCompleted),
+                                    DonutSegment(if (isFa) "لغوشده" else "Cancelled", metrics.cancelledCount.toFloat(), StatusCancelled),
+                                    DonutSegment(if (isFa) "مستردشده" else "Refunded", metrics.refundedCount.toFloat(), StatusRefunded),
+                                )
+                            }
                             if (segments.all { it.value == 0f }) {
                                 Text(
                                     text = if (isFa) "در این بازه زمانی سفارشی ثبت نشده است." else "No orders in this date range.",
@@ -513,6 +551,7 @@ fun DashboardScreen(
                         OrderSummaryMiniRow(
                             order = order,
                             isFa = isFa,
+                            customStatusLabel = statusLabels[OrderStatusHelper.normalizeSlug(order.status)],
                             formattedTotal = money(order.total),
                             formattedDate = JalaliCalendar.formatDateTime(
                                 order.dateCreated, zoneId, settings.calendarType, settings.language,
@@ -569,6 +608,7 @@ private fun FinancialRow(label: String, value: String, valueColor: Color) {
 private fun OrderSummaryMiniRow(
     order: Order,
     isFa: Boolean,
+    customStatusLabel: String?,
     formattedTotal: String,
     formattedDate: String,
     onClick: () -> Unit,
@@ -591,7 +631,7 @@ private fun OrderSummaryMiniRow(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                     )
-                    OrderStatusBadge(status = order.status, isFa = isFa)
+                    OrderStatusBadge(status = order.status, isFa = isFa, customLabel = customStatusLabel)
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(

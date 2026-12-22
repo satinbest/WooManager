@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.2 (2026-12-22)
+- Persistent APK signing in GitHub Actions (reads `DEBUG_KEYSTORE_BASE64` secret first, falls back to `actions/cache@v4` with key `woomanager-debug-keystore-v1`) and bumped `versionCode = 3` / `versionName = "1.0.2"` so updates install cleanly over previous builds.
+- Full support for **custom WooCommerce order statuses** via `GET /wp-json/wc/v3/reports/orders/totals` and runtime order discovery (`wc-` prefix normalization, localized labels, deterministic distinct colors, filter chips, status change selector, and dynamic donut charts on Dashboard & Reports).
+- Fixed **biometric/fingerprint app lock** startup bypass (now awaits DataStore emission directly via `settingsFlow.first()`), fixed API 26–29 `BiometricPrompt` compatibility (`setDeviceCredentialAllowed(true)` with fallback), ignored cancel error toasts, added window-focus delay, surfaced clear error messages, and required biometric verification when enabling the lock in Settings.
+- Added smooth animations across the app: `AnimatedContent` root gate, RTL-aware `NavHost` enter/exit transitions, animated `WooAreaLineChart` / `WooBarChart` / `WooDonutChart` reveals, pulsing fingerprint lock icon, rotating refresh icon, and `animateContentSize()` cards.
+- Added **manual custom notification check interval** input (minutes/hours, validated against WorkManager's 15-minute minimum and 7-day maximum) plus an immediate **Check Now** one-time sync trigger.
+
 ## 1.0.1 (2026-12-19)
 - Bundled full Persian/Arabic + Latin static **Vazirmatn** font weights (`Regular`, `Medium`, `SemiBold`, `Bold`, ~120 KB each) replacing the previous Latin-only subset so Persian UI text renders cleanly in Vazirmatn everywhere.
 - Dynamically synchronized status bar and navigation bar icon contrast (`SystemBarStyle` + `WindowInsetsControllerCompat`) with Light/Dark theme selection so the clock and status icons are always readable in Light mode.

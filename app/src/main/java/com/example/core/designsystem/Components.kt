@@ -1,11 +1,16 @@
 package com.example.core.designsystem
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -279,8 +284,9 @@ fun OrderStatusBadge(
     status: String,
     isFa: Boolean,
     modifier: Modifier = Modifier,
+    customLabel: String? = null,
 ) {
-    val (label, color) = orderStatusStyle(status, isFa)
+    val (label, color) = orderStatusStyle(status, isFa, customLabel)
     Surface(
         modifier = modifier,
         color = color.copy(alpha = 0.14f),
@@ -303,21 +309,45 @@ fun OrderStatusBadge(
                 color = color,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
 }
 
-fun orderStatusStyle(status: String, isFa: Boolean): Pair<String, Color> = when (status.lowercase()) {
-    "pending" -> (if (isFa) "در انتظار پرداخت" else "Pending") to StatusPending
-    "processing" -> (if (isFa) "در حال انجام" else "Processing") to StatusProcessing
-    "on-hold" -> (if (isFa) "در انتظار بررسی" else "On Hold") to StatusOnHold
-    "completed" -> (if (isFa) "تکمیل‌شده" else "Completed") to StatusCompleted
-    "cancelled" -> (if (isFa) "لغوشده" else "Cancelled") to StatusCancelled
-    "refunded" -> (if (isFa) "مستردشده" else "Refunded") to StatusRefunded
-    "failed" -> (if (isFa) "ناموفق" else "Failed") to StatusFailed
-    "trash" -> (if (isFa) "زباله‌دان" else "Trash") to StatusCancelled
-    else -> status to StatusCancelled
+private val customStatusPalette = listOf(
+    Color(0xFF7C3AED), // Violet
+    Color(0xFF0D9488), // Teal
+    Color(0xFF2563EB), // Royal Blue
+    Color(0xFFDB2777), // Magenta
+    Color(0xFFEA580C), // Deep Orange
+    Color(0xFF0891B2), // Cyan
+    Color(0xFF4F46E5), // Indigo
+    Color(0xFF65A30D), // Lime Green
+)
+
+fun orderStatusStyle(
+    status: String,
+    isFa: Boolean,
+    customLabel: String? = null,
+): Pair<String, Color> {
+    val normalized = status.trim().lowercase().removePrefix("wc-")
+    return when (normalized) {
+        "pending" -> (if (isFa) "در انتظار پرداخت" else "Pending") to StatusPending
+        "processing" -> (if (isFa) "در حال انجام" else "Processing") to StatusProcessing
+        "on-hold" -> (if (isFa) "در انتظار بررسی" else "On Hold") to StatusOnHold
+        "completed" -> (if (isFa) "تکمیل‌شده" else "Completed") to StatusCompleted
+        "cancelled" -> (if (isFa) "لغوشده" else "Cancelled") to StatusCancelled
+        "refunded" -> (if (isFa) "مستردشده" else "Refunded") to StatusRefunded
+        "failed" -> (if (isFa) "ناموفق" else "Failed") to StatusFailed
+        "trash" -> (if (isFa) "زباله‌دان" else "Trash") to StatusCancelled
+        else -> {
+            val label = customLabel?.takeIf { it.isNotBlank() }
+                ?: com.example.domain.model.OrderStatusHelper.humanizeSlug(normalized)
+            val colorIndex = (normalized.hashCode() and 0x7FFFFFFF) % customStatusPalette.size
+            label to customStatusPalette[colorIndex]
+        }
+    }
 }
 
 @Composable
@@ -587,6 +617,16 @@ fun WooAreaLineChart(
 ) {
     if (points.isEmpty()) return
     val maxValue = (points.maxOfOrNull { it.value } ?: 1f).coerceAtLeast(1f)
+    val progress = remember(points) { Animatable(0f) }
+    LaunchedEffect(points) {
+        progress.snapTo(0f)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 750, easing = FastOutSlowInEasing),
+        )
+    }
+    val anim = progress.value
+
     Column(modifier = modifier.fillMaxWidth()) {
         Canvas(
             modifier = Modifier
@@ -604,7 +644,8 @@ fun WooAreaLineChart(
             val stepX = if (points.size > 1) w / (points.size - 1) else w / 2f
             val coords = points.mapIndexed { index, pt ->
                 val x = if (points.size > 1) index * stepX else w / 2f
-                val y = h - ((pt.value / maxValue) * h * 0.9f) - h * 0.05f
+                val targetY = h - ((pt.value / maxValue) * h * 0.9f) - h * 0.05f
+                val y = h - (h - targetY) * anim
                 Offset(x, y)
             }
             if (coords.size >= 2) {
@@ -626,7 +667,7 @@ fun WooAreaLineChart(
                 drawPath(
                     path = fillPath,
                     brush = Brush.verticalGradient(
-                        colors = listOf(lineColor.copy(alpha = 0.30f), Color.Transparent),
+                        colors = listOf(lineColor.copy(alpha = 0.30f * anim), Color.Transparent),
                         startY = 0f,
                         endY = h,
                     ),
@@ -638,8 +679,8 @@ fun WooAreaLineChart(
                 )
             }
             coords.forEach { offset ->
-                drawCircle(color = lineColor, radius = 4.dp.toPx(), center = offset)
-                drawCircle(color = Color.White, radius = 2.dp.toPx(), center = offset)
+                drawCircle(color = lineColor, radius = 4.dp.toPx() * anim, center = offset)
+                drawCircle(color = Color.White, radius = 2.dp.toPx() * anim, center = offset)
             }
         }
         Row(
@@ -670,6 +711,16 @@ fun WooBarChart(
 ) {
     if (points.isEmpty()) return
     val maxValue = (points.maxOfOrNull { it.value } ?: 1f).coerceAtLeast(1f)
+    val progress = remember(points) { Animatable(0f) }
+    LaunchedEffect(points) {
+        progress.snapTo(0f)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing),
+        )
+    }
+    val anim = progress.value
+
     Column(modifier = modifier.fillMaxWidth()) {
         Canvas(
             modifier = Modifier
@@ -681,7 +732,8 @@ fun WooBarChart(
             val slotW = size.width / count
             val barW = (slotW * 0.56f).coerceAtLeast(8.dp.toPx()).coerceAtMost(32.dp.toPx())
             points.forEachIndexed { index, pt ->
-                val barH = ((pt.value / maxValue) * size.height * 0.92f).coerceAtLeast(4.dp.toPx())
+                val targetH = ((pt.value / maxValue) * size.height * 0.92f).coerceAtLeast(4.dp.toPx())
+                val barH = targetH * anim
                 val left = index * slotW + (slotW - barW) / 2f
                 val top = size.height - barH
                 drawRoundRect(
@@ -718,9 +770,22 @@ fun WooDonutChart(
     segments: List<DonutSegment>,
     modifier: Modifier = Modifier,
 ) {
-    val total = segments.sumOf { it.value.toDouble() }.toFloat().coerceAtLeast(1f)
+    val activeSegments = segments.filter { it.value > 0f }
+    val total = activeSegments.sumOf { it.value.toDouble() }.toFloat().coerceAtLeast(1f)
+    val progress = remember(activeSegments) { Animatable(0f) }
+    LaunchedEffect(activeSegments) {
+        progress.snapTo(0f)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 750, easing = FastOutSlowInEasing),
+        )
+    }
+    val anim = progress.value
+
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -729,25 +794,26 @@ fun WooDonutChart(
             val inset = stroke / 2f
             val arcSize = Size(size.width - stroke, size.height - stroke)
             var startAngle = -90f
-            segments.filter { it.value > 0f }.forEach { seg ->
-                val sweep = (seg.value / total) * 360f
+            activeSegments.forEach { seg ->
+                val fullSweep = (seg.value / total) * 360f
+                val animatedSweep = (fullSweep - 2f).coerceAtLeast(1f) * anim
                 drawArc(
                     color = seg.color,
                     startAngle = startAngle,
-                    sweepAngle = (sweep - 2f).coerceAtLeast(1f),
+                    sweepAngle = animatedSweep,
                     useCenter = false,
                     topLeft = Offset(inset, inset),
                     size = arcSize,
                     style = Stroke(width = stroke, cap = StrokeCap.Butt),
                 )
-                startAngle += sweep
+                startAngle += fullSweep
             }
         }
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            segments.filter { it.value > 0f }.forEach { seg ->
+            activeSegments.forEach { seg ->
                 val pct = ((seg.value / total) * 100f).toInt()
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -757,6 +823,7 @@ fun WooDonutChart(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f),
                     ) {
                         Box(
                             modifier = Modifier
@@ -768,6 +835,7 @@ fun WooDonutChart(
                             text = seg.label,
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     Text(

@@ -275,6 +275,96 @@ data class TopSellerItem(
     val total: BigDecimal,
 )
 
+data class OrderStatusOption(
+    val slug: String,
+    val label: String,
+    val count: Int = 0,
+    val isCustom: Boolean = false,
+)
+
+object OrderStatusHelper {
+    val standardSlugs = listOf("pending", "processing", "on-hold", "completed", "cancelled", "refunded", "failed")
+
+    fun normalizeSlug(raw: String): String =
+        raw.trim().lowercase().removePrefix("wc-")
+
+    fun humanizeSlug(slug: String): String {
+        val clean = normalizeSlug(slug)
+        if (clean.isBlank()) return slug
+        return clean.split('-', '_')
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { part ->
+                part.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+            }
+    }
+
+    fun standardLabel(slug: String, isFa: Boolean): String? = when (normalizeSlug(slug)) {
+        "pending" -> if (isFa) "در انتظار پرداخت" else "Pending"
+        "processing" -> if (isFa) "در حال انجام" else "Processing"
+        "on-hold" -> if (isFa) "در انتظار بررسی" else "On Hold"
+        "completed" -> if (isFa) "تکمیل‌شده" else "Completed"
+        "cancelled" -> if (isFa) "لغوشده" else "Cancelled"
+        "refunded" -> if (isFa) "مستردشده" else "Refunded"
+        "failed" -> if (isFa) "ناموفق" else "Failed"
+        "trash" -> if (isFa) "زباله‌دان" else "Trash"
+        else -> null
+    }
+
+    fun standardStatuses(isFa: Boolean): List<OrderStatusOption> =
+        standardSlugs.map { slug ->
+            OrderStatusOption(
+                slug = slug,
+                label = standardLabel(slug, isFa) ?: humanizeSlug(slug),
+                count = 0,
+                isCustom = false,
+            )
+        }
+
+    fun mergeStatuses(
+        remote: List<OrderStatusOption>,
+        extraOrderSlugs: Collection<String>,
+        isFa: Boolean,
+    ): List<OrderStatusOption> {
+        val merged = linkedMapOf<String, OrderStatusOption>()
+        // 1. Seed standard statuses so core filters are always present
+        for (std in standardStatuses(isFa)) {
+            merged[std.slug] = std
+        }
+        // 2. Merge store-reported statuses (includes custom plugin statuses with exact store labels)
+        for (opt in remote) {
+            val slug = normalizeSlug(opt.slug)
+            if (slug.isBlank() || slug == "trash" || slug == "checkout-draft" || slug == "auto-draft") continue
+            val isCustom = slug !in standardSlugs
+            val label = if (!isCustom) {
+                standardLabel(slug, isFa) ?: opt.label.ifBlank { humanizeSlug(slug) }
+            } else {
+                opt.label.ifBlank { humanizeSlug(slug) }
+            }
+            val existing = merged[slug]
+            merged[slug] = OrderStatusOption(
+                slug = slug,
+                label = label,
+                count = if (opt.count > 0) opt.count else (existing?.count ?: 0),
+                isCustom = isCustom,
+            )
+        }
+        // 3. Merge any unseen status slugs discovered directly on fetched orders
+        for (rawSlug in extraOrderSlugs) {
+            val slug = normalizeSlug(rawSlug)
+            if (slug.isBlank() || slug == "trash" || slug == "any") continue
+            if (slug !in merged) {
+                merged[slug] = OrderStatusOption(
+                    slug = slug,
+                    label = standardLabel(slug, isFa) ?: humanizeSlug(slug),
+                    count = 0,
+                    isCustom = slug !in standardSlugs,
+                )
+            }
+        }
+        return merged.values.toList()
+    }
+}
+
 data class DashboardMetrics(
     val grossSales: BigDecimal = BigDecimal.ZERO,
     val netSales: BigDecimal = BigDecimal.ZERO,
@@ -295,6 +385,7 @@ data class DashboardMetrics(
     val cancelledCount: Int = 0,
     val refundedCount: Int = 0,
     val failedCount: Int = 0,
+    val statusCounts: Map<String, Int> = emptyMap(),
     val averageOrderValue: BigDecimal = BigDecimal.ZERO,
     val productsCount: Int = 0,
     val outOfStockCount: Int = 0,

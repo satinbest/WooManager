@@ -4,15 +4,19 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -533,12 +537,46 @@ fun SettingsScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
                                 Text(if (isFa) "قفل با اثر انگشت یا رمز دستگاه" else "Biometric / Device Credential Lock")
                                 if (!canUseBiometrics) {
                                     Text(if (isFa) "روی این دستگاه قفل بیومتریک تنظیم نشده است" else "No biometric/device lock configured", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                                } else if (settings.biometricLockEnabled) {
+                                    Text(
+                                        if (isFa) "فعال — هنگام باز کردن برنامه تأیید هویت می‌شود" else "Active — required when launching the app",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = StatusCompleted,
+                                    )
                                 }
                             }
                             Switch(
                                 checked = settings.biometricLockEnabled,
                                 enabled = canUseBiometrics,
-                                onCheckedChange = { viewModel.setBiometricLock(it) },
+                                onCheckedChange = { enable ->
+                                    if (!enable) {
+                                        viewModel.setBiometricLock(false)
+                                        viewModel.emitMessage(
+                                            if (isFa) "قفل بیومتریک غیرفعال شد." else "Biometric lock disabled."
+                                        )
+                                    } else {
+                                        val activity = BiometricLockHelper.findFragmentActivity(context)
+                                        if (activity == null) {
+                                            viewModel.emitMessage(
+                                                if (isFa) "امکان اجرای پنجره اثر انگشت وجود ندارد." else "Unable to launch biometric prompt."
+                                            )
+                                        } else {
+                                            BiometricLockHelper.authenticate(
+                                                activity = activity,
+                                                isFa = isFa,
+                                                onSuccess = {
+                                                    viewModel.setBiometricLock(true)
+                                                    viewModel.unlockApp()
+                                                    viewModel.emitMessage(
+                                                        if (isFa) "قفل اثر انگشت با موفقیت فعال شد." else "Biometric lock enabled."
+                                                    )
+                                                },
+                                                onError = { err -> viewModel.emitMessage(err) },
+                                            )
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.testTag("settings_biometric_switch"),
                             )
                         }
                     }
@@ -546,8 +584,30 @@ fun SettingsScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
             }
 
             item {
-                WooCard {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                var customIntervalText by remember(settings.notificationIntervalMinutes) {
+                    val useHours = settings.notificationIntervalMinutes >= 120 && settings.notificationIntervalMinutes % 60 == 0
+                    mutableStateOf(
+                        if (useHours) (settings.notificationIntervalMinutes / 60).toString()
+                        else settings.notificationIntervalMinutes.toString()
+                    )
+                }
+                var unitIsHours by remember(settings.notificationIntervalMinutes) {
+                    mutableStateOf(settings.notificationIntervalMinutes >= 120 && settings.notificationIntervalMinutes % 60 == 0)
+                }
+                var intervalError by remember { mutableStateOf<String?>(null) }
+
+                val currentIntervalFormatted = remember(settings.notificationIntervalMinutes, isFa) {
+                    val mins = settings.notificationIntervalMinutes
+                    if (mins >= 60 && mins % 60 == 0) {
+                        val h = mins / 60
+                        if (isFa) "هر ${PersianNumbers.formatDigits(h.toString(), true)} ساعت" else "every ${h}h"
+                    } else {
+                        if (isFa) "هر ${PersianNumbers.formatDigits(mins.toString(), true)} دقیقه" else "every ${mins}m"
+                    }
+                }
+
+                WooCard(modifier = Modifier.animateContentSize()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SectionHeader(if (isFa) "اعلان‌های دوره‌ای (WorkManager)" else "Periodic Alerts (WorkManager)")
                         Text(
                             text = if (isFa) "به‌دلیل نبود سرور واسط، بررسی سفارش‌های جدید و موجودی کم به‌صورت دوره‌ای و بهینه انجام می‌شود (Push لحظه‌ای نیست)."
@@ -556,7 +616,16 @@ fun SettingsScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (isFa) "فعال‌سازی اعلان دوره‌ای" else "Enable periodic checks")
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(if (isFa) "فعال‌سازی اعلان دوره‌ای" else "Enable periodic checks")
+                                if (settings.notificationsEnabled) {
+                                    Text(
+                                        text = if (isFa) "زمان‌بندی فعلی: $currentIntervalFormatted" else "Current: $currentIntervalFormatted",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
                             Switch(
                                 checked = settings.notificationsEnabled,
                                 onCheckedChange = { enabled ->
@@ -567,19 +636,135 @@ fun SettingsScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
                                         StoreNotificationHelper.schedulePeriodicCheck(context, enabled, settings.notificationIntervalMinutes)
                                     }
                                 },
+                                modifier = Modifier.testTag("settings_notifications_switch"),
                             )
                         }
-                        if (settings.notificationsEnabled) {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(listOf(15, 30, 60, 120)) { mins ->
-                                    FilterChip(
-                                        selected = settings.notificationIntervalMinutes == mins,
-                                        onClick = {
-                                            viewModel.setNotificationSettings(true, mins)
-                                            StoreNotificationHelper.schedulePeriodicCheck(context, true, mins)
+                        AnimatedVisibility(visible = settings.notificationsEnabled) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(listOf(15, 30, 60, 120)) { mins ->
+                                        val label = if (mins >= 60 && mins % 60 == 0) {
+                                            if (isFa) "${PersianNumbers.formatDigits((mins / 60).toString(), true)} ساعت" else "${mins / 60}h"
+                                        } else {
+                                            if (isFa) "${PersianNumbers.formatDigits(mins.toString(), true)} دقیقه" else "${mins}m"
+                                        }
+                                        FilterChip(
+                                            selected = settings.notificationIntervalMinutes == mins,
+                                            onClick = {
+                                                intervalError = null
+                                                viewModel.setNotificationSettings(true, mins)
+                                                StoreNotificationHelper.schedulePeriodicCheck(context, true, mins)
+                                                viewModel.emitMessage(
+                                                    if (isFa) "بررسی دوره‌ای روی هر ${PersianNumbers.formatDigits(mins.toString(), true)} دقیقه تنظیم شد."
+                                                    else "Check interval set to ${mins} min."
+                                                )
+                                            },
+                                            label = { Text(label) },
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Text(
+                                    text = if (isFa) "تنظیم دستی بازه بررسی (حداقل ۱۵ دقیقه)" else "Custom interval (minimum 15 minutes)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    OutlinedTextField(
+                                        value = customIntervalText,
+                                        onValueChange = { raw ->
+                                            customIntervalText = raw.filter { it.isDigit() }.take(5)
+                                            intervalError = null
                                         },
-                                        label = { Text(if (isFa) "${PersianNumbers.formatDigits(mins.toString(), true)} دقیقه" else "${mins}m") },
+                                        label = { Text(if (isFa) "مدت" else "Value") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        singleLine = true,
+                                        isError = intervalError != null,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("custom_interval_input"),
                                     )
+                                    FilterChip(
+                                        selected = !unitIsHours,
+                                        onClick = { unitIsHours = false; intervalError = null },
+                                        label = { Text(if (isFa) "دقیقه" else "Min") },
+                                        modifier = Modifier.testTag("interval_unit_minutes"),
+                                    )
+                                    FilterChip(
+                                        selected = unitIsHours,
+                                        onClick = { unitIsHours = true; intervalError = null },
+                                        label = { Text(if (isFa) "ساعت" else "Hour") },
+                                        modifier = Modifier.testTag("interval_unit_hours"),
+                                    )
+                                }
+                                if (intervalError != null) {
+                                    Text(
+                                        text = intervalError.orEmpty(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            val num = customIntervalText.toIntOrNull()
+                                            val totalMinutes = if (num == null) 0 else if (unitIsHours) num * 60 else num
+                                            when {
+                                                num == null || num <= 0 -> {
+                                                    intervalError = if (isFa) "لطفاً یک عدد معتبر وارد کنید." else "Enter a valid number."
+                                                }
+                                                totalMinutes < StoreNotificationHelper.MIN_INTERVAL_MINUTES -> {
+                                                    intervalError = if (isFa) "محدودیت سیستم اندروید: حداقل بازه بررسی ۱۵ دقیقه است."
+                                                    else "Android WorkManager minimum interval is 15 minutes."
+                                                }
+                                                totalMinutes > StoreNotificationHelper.MAX_INTERVAL_MINUTES -> {
+                                                    intervalError = if (isFa) "حداکثر بازه مجاز ۷ روز (۱۰٬۰۸۰ دقیقه) است."
+                                                    else "Maximum interval is 7 days (10,080 minutes)."
+                                                }
+                                                else -> {
+                                                    intervalError = null
+                                                    viewModel.setNotificationSettings(true, totalMinutes)
+                                                    StoreNotificationHelper.schedulePeriodicCheck(context, true, totalMinutes)
+                                                    viewModel.emitMessage(
+                                                        if (isFa) "زمان‌بندی دستی روی هر ${PersianNumbers.formatDigits(totalMinutes.toString(), true)} دقیقه ذخیره شد."
+                                                        else "Custom interval saved: every $totalMinutes min."
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("apply_custom_interval_button"),
+                                    ) {
+                                        Icon(Icons.Outlined.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (isFa) "ذخیره زمان" else "Apply")
+                                    }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            StoreNotificationHelper.runImmediateCheck(context)
+                                            viewModel.emitMessage(
+                                                if (isFa) "بررسی فوری سفارش‌ها و موجودی آغاز شد."
+                                                else "Immediate check queued."
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("check_notifications_now_button"),
+                                    ) {
+                                        Icon(Icons.Outlined.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (isFa) "بررسی الان" else "Check Now")
+                                    }
                                 }
                             }
                         }
@@ -629,7 +814,7 @@ fun AboutAndSystemScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
             item {
                 WooCard {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("WooManager v1.0.1", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text("WooManager v1.0.2", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(
                             if (isFa) "اپلیکیشن بومی اندروید برای مدیریت مستقیم فروشگاه‌های ووکامرسی بدون سرور واسط، بدون تبلیغات و بدون ردیابی."
                             else "Native Android WooCommerce store manager — direct REST API v3, zero proxy servers, zero ads or telemetry.",

@@ -38,15 +38,12 @@ import com.example.core.localization.LocalAppStrings
 import com.example.core.localization.PersianNumbers
 import com.example.domain.model.Order
 import com.example.domain.model.OrderNote
+import com.example.domain.model.OrderStatusHelper
 import com.example.ui.WooAppViewModel
 import com.example.ui.theme.CrimsonError
 import com.example.ui.theme.StatusCompleted
 import kotlinx.coroutines.launch
 import java.time.ZoneId
-
-private val ORDER_STATUSES = listOf(
-    "any", "pending", "processing", "on-hold", "completed", "cancelled", "refunded", "failed"
-)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,9 +55,13 @@ fun OrdersScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val store by viewModel.activeStore.collectAsStateWithLifecycle()
     val state by viewModel.ordersState.collectAsStateWithLifecycle()
+    val orderStatuses by viewModel.orderStatuses.collectAsStateWithLifecycle()
     val productsState by viewModel.productsState.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isFa = settings.language == AppLanguage.FA
+    val statusLabels = remember(orderStatuses) {
+        orderStatuses.associate { OrderStatusHelper.normalizeSlug(it.slug) to it.label }
+    }
     val currency = store?.currencyCode ?: "IRR"
     val scope = rememberCoroutineScope()
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -147,12 +148,22 @@ fun OrdersScreen(
                     )
 
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(ORDER_STATUSES) { status ->
-                            val label = if (status == "any") strings.all else orderStatusStyle(status, isFa).first
+                        item {
                             FilterChip(
-                                selected = state.statusFilter == status,
-                                onClick = { viewModel.updateOrderFilter(status = status) },
-                                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                                selected = state.statusFilter == "any",
+                                onClick = { viewModel.updateOrderFilter(status = "any") },
+                                label = { Text(strings.all, style = MaterialTheme.typography.labelMedium) },
+                                modifier = Modifier.testTag("orders_filter_any"),
+                            )
+                        }
+                        items(orderStatuses, key = { it.slug }) { opt ->
+                            val countSuffix = if (opt.count > 0) " (${PersianNumbers.formatDigits(opt.count.toString(), isFa)})" else ""
+                            val chipLabel = orderStatusStyle(opt.slug, isFa, opt.label).first + countSuffix
+                            FilterChip(
+                                selected = OrderStatusHelper.normalizeSlug(state.statusFilter) == opt.slug,
+                                onClick = { viewModel.updateOrderFilter(status = opt.slug) },
+                                label = { Text(chipLabel, style = MaterialTheme.typography.labelMedium) },
+                                modifier = Modifier.testTag("orders_filter_${opt.slug}"),
                             )
                         }
                     }
@@ -212,7 +223,11 @@ fun OrdersScreen(
                                                     style = MaterialTheme.typography.titleMedium,
                                                     fontWeight = FontWeight.Bold,
                                                 )
-                                                OrderStatusBadge(status = order.status, isFa = isFa)
+                                                OrderStatusBadge(
+                                                    status = order.status,
+                                                    isFa = isFa,
+                                                    customLabel = statusLabels[OrderStatusHelper.normalizeSlug(order.status)],
+                                                )
                                                 if (order.isGuest) {
                                                     Surface(
                                                         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -388,8 +403,12 @@ fun OrderDetailScreen(
     val strings = LocalAppStrings.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val store by viewModel.activeStore.collectAsStateWithLifecycle()
+    val orderStatuses by viewModel.orderStatuses.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isFa = settings.language == AppLanguage.FA
+    val statusLabels = remember(orderStatuses) {
+        orderStatuses.associate { OrderStatusHelper.normalizeSlug(it.slug) to it.label }
+    }
     val scope = rememberCoroutineScope()
 
     var order by remember { mutableStateOf<Order?>(null) }
@@ -497,7 +516,11 @@ fun OrderDetailScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            OrderStatusBadge(status = o.status, isFa = isFa)
+                            OrderStatusBadge(
+                                status = o.status,
+                                isFa = isFa,
+                                customLabel = statusLabels[OrderStatusHelper.normalizeSlug(o.status)],
+                            )
                             Text(
                                 text = JalaliCalendar.formatDateTime(o.dateCreated, zoneId, settings.calendarType, settings.language),
                                 style = MaterialTheme.typography.labelSmall,
@@ -509,14 +532,15 @@ fun OrderDetailScreen(
                             style = MaterialTheme.typography.labelLarge,
                         )
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(ORDER_STATUSES.filter { it != "any" }) { st ->
-                                val label = orderStatusStyle(st, isFa).first
+                            items(orderStatuses, key = { it.slug }) { opt ->
+                                val label = orderStatusStyle(opt.slug, isFa, opt.label).first
+                                val isSelected = OrderStatusHelper.normalizeSlug(o.status) == opt.slug
                                 FilterChip(
-                                    selected = o.status == st,
+                                    selected = isSelected,
                                     enabled = isOnline && store?.canWrite != false,
                                     onClick = {
-                                        if (st != o.status) {
-                                            viewModel.updateOrderStatus(o.id, st) { updated ->
+                                        if (!isSelected) {
+                                            viewModel.updateOrderStatus(o.id, opt.slug) { updated ->
                                                 if (updated != null) order = updated
                                             }
                                         }

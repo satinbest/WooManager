@@ -247,6 +247,37 @@ class WooRepository(
         )
     }
 
+    // ---------------- Order Statuses (including Custom Plugin Statuses) ----------------
+    suspend fun getOrderStatuses(store: StoreConnection, isFa: Boolean): AppResult<List<OrderStatusOption>> =
+        withContext(Dispatchers.IO) {
+            val cachedSlugs = getCachedOrders(store.id).map { it.status }
+            if (!networkMonitor.isOnlineNow()) {
+                return@withContext AppResult.Success(
+                    OrderStatusHelper.mergeStatuses(emptyList(), cachedSlugs, isFa)
+                )
+            }
+            when (val res = safeGetCall(maxRetries = 1) { apiFor(store).getOrderTotals() }) {
+                is AppResult.Success -> {
+                    val remote = res.data.mapNotNull { item ->
+                        val slug = item.slug?.trim().orEmpty()
+                        if (slug.isBlank()) return@mapNotNull null
+                        val normalized = OrderStatusHelper.normalizeSlug(slug)
+                        OrderStatusOption(
+                            slug = normalized,
+                            label = item.name?.trim().orEmpty().ifBlank { OrderStatusHelper.humanizeSlug(normalized) },
+                            count = item.total ?: 0,
+                            isCustom = normalized !in OrderStatusHelper.standardSlugs,
+                        )
+                    }
+                    AppResult.Success(OrderStatusHelper.mergeStatuses(remote, cachedSlugs, isFa))
+                }
+                is AppResult.Error -> {
+                    // Fallback gracefully to standard + statuses discovered on cached orders
+                    AppResult.Success(OrderStatusHelper.mergeStatuses(emptyList(), cachedSlugs, isFa))
+                }
+            }
+        }
+
     // ---------------- Orders ----------------
     suspend fun getOrders(
         store: StoreConnection,

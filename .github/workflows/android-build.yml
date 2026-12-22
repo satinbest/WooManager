@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag (e.g. v1.0.1)'
+        description: 'Release tag (e.g. v1.0.2)'
         required: false
-        default: 'v1.0.1'
+        default: 'v1.0.2'
 
 permissions:
   contents: write
@@ -30,23 +30,45 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Ensure debug keystore exists
+      - name: Cache persistent debug keystore
+        if: ${{ env.HAS_KEYSTORE_SECRET != 'true' }}
+        env:
+          HAS_KEYSTORE_SECRET: ${{ secrets.DEBUG_KEYSTORE_BASE64 != '' }}
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: woomanager-debug-keystore-v1
+
+      - name: Restore or generate persistent debug keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "Restoring debug.keystore from repository secret DEBUG_KEYSTORE_BASE64"
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
+          elif [ -f debug.keystore ]; then
+            echo "Restored persistent debug.keystore from GitHub Actions cache"
+          else
+            echo "Generating new persistent debug.keystore (will be cached for future builds)"
+            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=WooManager Persistent,O=WooManager,C=IR"
+            {
+              echo "### Persistent APK Signing Setup"
+              echo "To guarantee APK updates install smoothly forever (even after GitHub cache expires), save this keystore in **Settings → Secrets and variables → Actions** as \`DEBUG_KEYSTORE_BASE64\`."
+              echo "Run locally after downloading \`debug.keystore\` or generate once with \`base64 -w 0 debug.keystore\`."
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug
 
       - name: Prepare APK file
-        run: cp app/build/outputs/apk/debug/app-debug.apk WooManager-v1.0.1-debug.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk WooManager-v1.0.2-debug.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: WooManager-debug-apk
-          path: WooManager-v1.0.1-debug.apk
+          path: WooManager-v1.0.2-debug.apk
 
       - name: Create GitHub Release with APK
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
@@ -55,9 +77,11 @@ jobs:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
           name: WooManager ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
           body: |
-            نسخه ۱.۰.۱ اپلیکیشن بومی اندروید WooManager:
-            - جایگزینی فونت کامل فارسی/لاتین Vazirmatn با وزن‌های Regular، Medium، SemiBold و Bold
-            - اصلاح کنتراست نوار وضعیت (ساعت و آیکون‌های بالای صفحه) در حالت روشن و تاریک
-            - دریافت و نمایش خودکار Favicon / آیکون سایت فروشگاه در کنار نام فروشگاه
-          files: WooManager-v1.0.1-debug.apk
+            نسخه ۱.۰.۲ اپلیکیشن بومی اندروید WooManager:
+            - استفاده از کلید امضای ثابت در GitHub Actions (پشتیبانی از Secret `DEBUG_KEYSTORE_BASE64` و کش دائمی) برای نصب بی‌دردسر آپدیت‌ها روی نسخه قبلی
+            - پشتیبانی کامل از وضعیت‌های سفارشی (Custom Order Statuses) ثبت‌شده توسط افزونه‌های فروشگاه در لیست، فیلترها، جزئیات و نمودارها
+            - رفع کامل مشکل قفل اثر انگشت / بیومتریک (اصلاح تداخل راه‌اندازی، سازگاری با API 26-29 و تأیید هنگام فعال‌سازی)
+            - افزودن انیمیشن‌های روان در جابه‌جایی صفحات، نمودارها، آیکون بروزرسانی و صفحه قفل
+            - امکان وارد کردن دستی بازه بررسی اعلان‌ها (دقیقه / ساعت) به‌همراه دکمه بررسی فوری الان
+          files: WooManager-v1.0.2-debug.apk
           generate_release_notes: true

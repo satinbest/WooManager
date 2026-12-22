@@ -97,6 +97,7 @@ object AnalyticsCalculator {
         var refundedCount = 0
         var failedCount = 0
         var periodOrdersCount = 0
+        val statusCountsMap = linkedMapOf<String, Int>()
 
         val dailyBuckets = linkedMapOf<LocalDate, Triple<BigDecimal, BigDecimal, Int>>()
         if (rangeDays <= 31) {
@@ -125,7 +126,9 @@ object AnalyticsCalculator {
 
             if (!date.isBefore(rangeStart) && !date.isAfter(rangeEnd)) {
                 periodOrdersCount++
-                when (order.status.lowercase()) {
+                val normalizedStatus = OrderStatusHelper.normalizeSlug(order.status)
+                statusCountsMap[normalizedStatus] = (statusCountsMap[normalizedStatus] ?: 0) + 1
+                when (normalizedStatus) {
                     "pending" -> pendingCount++
                     "processing" -> processingCount++
                     "on-hold" -> onHoldCount++
@@ -206,6 +209,7 @@ object AnalyticsCalculator {
             cancelledCount = cancelledCount,
             refundedCount = refundedCount,
             failedCount = failedCount,
+            statusCounts = statusCountsMap,
             averageOrderValue = aov,
             productsCount = productsCount,
             outOfStockCount = outOfStockCount,

@@ -19,3 +19,14 @@
 ./gradlew :app:bundleRelease
 ```
 Output AAB will be located in `app/build/outputs/bundle/release/`.
+
+## Persistent APK Updates in GitHub Actions
+To ensure newly built APKs always install smoothly over existing installations on your phone (without signature mismatch errors):
+1. Encode your signing keystore once:
+   ```bash
+   base64 -w 0 debug.keystore
+   ```
+2. In your GitHub repository go to **Settings → Secrets and variables → Actions → New repository secret**.
+3. Create a secret named `DEBUG_KEYSTORE_BASE64` and paste the Base64 output.
+4. Even without the secret, `.github/workflows/android-build.yml` caches `debug.keystore` using `actions/cache@v4` (`woomanager-debug-keystore-v1`). Adding the secret makes it permanent even after cache expiration.
+5. Note: If your currently installed APK was signed with an earlier random CI key, uninstall that old copy **once** before installing the persistently-signed `v1.0.2` APK; all future updates will install right over it.

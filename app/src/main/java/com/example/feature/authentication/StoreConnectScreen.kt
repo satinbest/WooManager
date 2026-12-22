@@ -1,6 +1,12 @@
 package com.example.feature.authentication
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -384,8 +390,20 @@ fun StoreConnectScreen(
 @Composable
 fun BiometricLockScreen(
     isFa: Boolean,
+    errorMessage: String? = null,
     onUnlockClick: () -> Unit,
 ) {
+    val infinite = rememberInfiniteTransition(label = "bio_pulse")
+    val glowScale by infinite.animateFloat(
+        initialValue = 0.94f,
+        targetValue = 1.06f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "bio_glow",
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -396,19 +414,27 @@ fun BiometricLockScreen(
     ) {
         Box(
             modifier = Modifier
-                .size(76.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(MaterialTheme.colorScheme.primaryContainer),
+                .size(86.dp * glowScale)
+                .clip(RoundedCornerShape(26.dp))
+                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = Icons.Outlined.Fingerprint,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(42.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Fingerprint,
+                    contentDescription = if (isFa) "اثر انگشت" else "Fingerprint",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(40.dp),
+                )
+            }
         }
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(20.dp))
         Text(
             text = if (isFa) "قفل امنیتی WooManager" else "WooManager Locked",
             style = MaterialTheme.typography.headlineSmall,
@@ -425,10 +451,27 @@ fun BiometricLockScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
+        AnimatedVisibility(visible = !errorMessage.isNullOrBlank()) {
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.padding(top = 14.dp),
+            ) {
+                Text(
+                    text = errorMessage.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            }
+        }
         Spacer(Modifier.height(22.dp))
         Button(
             onClick = onUnlockClick,
-            modifier = Modifier.testTag("unlock_biometric_button"),
+            modifier = Modifier
+                .height(48.dp)
+                .testTag("unlock_biometric_button"),
         ) {
             Icon(Icons.Outlined.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
@@ -436,3 +479,4 @@ fun BiometricLockScreen(
         }
     }
 }
+

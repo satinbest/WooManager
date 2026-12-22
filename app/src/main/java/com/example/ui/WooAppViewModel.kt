@@ -65,6 +65,9 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
         list.firstOrNull { it.id == prefs.activeStoreId } ?: list.firstOrNull()
     }.stateIn(viewModelScope, SharingStarted.Eagerly, container.credentialStore.getAll().firstOrNull())
 
+    private val _isSettingsLoaded = MutableStateFlow(false)
+    val isSettingsLoaded: StateFlow<Boolean> = _isSettingsLoaded.asStateFlow()
+
     private val _isUnlocked = MutableStateFlow(false)
     val isUnlocked: StateFlow<Boolean> = _isUnlocked.asStateFlow()
 
@@ -98,6 +101,9 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
     private val _systemInfo = MutableStateFlow<StoreSystemInfo?>(null)
     val systemInfo: StateFlow<StoreSystemInfo?> = _systemInfo.asStateFlow()
 
+    private val _orderStatuses = MutableStateFlow(OrderStatusHelper.standardStatuses(isFa = true))
+    val orderStatuses: StateFlow<List<OrderStatusOption>> = _orderStatuses.asStateFlow()
+
     private val _toastMessage = MutableSharedFlow<String>()
     val toastMessage: SharedFlow<String> = _toastMessage.asSharedFlow()
 
@@ -107,10 +113,15 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
 
     init {
         viewModelScope.launch {
-            settings.first()
-            if (!settings.value.biometricLockEnabled) {
-                _isUnlocked.value = true
-            }
+            // Read directly from DataStore flow (NOT StateFlow default initialValue) to prevent biometric lock bypass
+            val loadedSettings = container.preferences.settingsFlow.first()
+            _isUnlocked.value = !loadedSettings.biometricLockEnabled
+            _orderStatuses.value = OrderStatusHelper.mergeStatuses(
+                remote = _orderStatuses.value,
+                extraOrderSlugs = emptyList(),
+                isFa = loadedSettings.language == AppLanguage.FA,
+            )
+            _isSettingsLoaded.value = true
         }
         viewModelScope.launch {
             activeStore.filterNotNull().distinctUntilChangedBy { it.id }.collect { store ->
@@ -229,11 +240,33 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
     }
 
     fun refreshAllForActiveStore() {
+        loadOrderStatuses()
         loadDashboard(refresh = false)
         loadOrders(page = 1, refresh = false)
         loadProducts(page = 1, refresh = false)
         loadCustomers(page = 1, refresh = false)
         loadCategories()
+    }
+
+    fun loadOrderStatuses() {
+        val store = activeStore.value ?: return
+        val isFa = settings.value.language == AppLanguage.FA
+        viewModelScope.launch {
+            when (val res = container.repository.getOrderStatuses(store, isFa)) {
+                is AppResult.Success -> {
+                    val existingOrderSlugs = _ordersState.value.items.map { it.status } +
+                        _dashboardState.value.metrics.statusCounts.keys
+                    _orderStatuses.value = OrderStatusHelper.mergeStatuses(res.data, existingOrderSlugs, isFa)
+                }
+                is AppResult.Error -> Unit
+            }
+        }
+    }
+
+    private fun mergeStatusesFromSlugs(slugs: Collection<String>) {
+        if (slugs.isEmpty()) return
+        val isFa = settings.value.language == AppLanguage.FA
+        _orderStatuses.value = OrderStatusHelper.mergeStatuses(_orderStatuses.value, slugs, isFa)
     }
 
     // ---------------- Dashboard ----------------
@@ -261,8 +294,11 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
                     customEnd = current.customEnd,
                 )
             ) {
-                is AppResult.Success -> _dashboardState.update {
-                    it.copy(metrics = res.data, isLoading = false, isRefreshing = false, error = null)
+                is AppResult.Success -> {
+                    mergeStatusesFromSlugs(res.data.statusCounts.keys)
+                    _dashboardState.update {
+                        it.copy(metrics = res.data, isLoading = false, isRefreshing = false, error = null)
+                    }
                 }
                 is AppResult.Error -> _dashboardState.update {
                     it.copy(isLoading = false, isRefreshing = false, error = res.error)
@@ -308,17 +344,20 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
                     orderDir = s.sortDir,
                 )
             ) {
-                is AppResult.Success -> _ordersState.update {
-                    it.copy(
-                        items = if (page == 1) res.data else (it.items + res.data).distinctBy { o -> o.id },
-                        page = page,
-                        totalPages = res.totalPages.coerceAtLeast(1),
-                        totalItems = res.totalItems,
-                        isLoading = false,
-                        isRefreshing = false,
-                        isLoadingMore = false,
-                        error = null,
-                    )
+                is AppResult.Success -> {
+                    mergeStatusesFromSlugs(res.data.map { it.status })
+                    _ordersState.update {
+                        it.copy(
+                            items = if (page == 1) res.data else (it.items + res.data).distinctBy { o -> o.id },
+                            page = page,
+                            totalPages = res.totalPages.coerceAtLeast(1),
+                            totalItems = res.totalItems,
+                            isLoading = false,
+                            isRefreshing = false,
+                            isLoadingMore = false,
+                            error = null,
+                        )
+                    }
                 }
                 is AppResult.Error -> _ordersState.update {
                     it.copy(isLoading = false, isRefreshing = false, isLoadingMore = false, error = res.error)
@@ -557,7 +596,16 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
     }
 
     // ---------------- Settings ----------------
-    fun setLanguage(lang: AppLanguage) { viewModelScope.launch { container.preferences.setLanguage(lang) } }
+    fun setLanguage(lang: AppLanguage) {
+        viewModelScope.launch {
+            container.preferences.setLanguage(lang)
+            _orderStatuses.value = OrderStatusHelper.mergeStatuses(
+                remote = _orderStatuses.value,
+                extraOrderSlugs = emptyList(),
+                isFa = lang == AppLanguage.FA,
+            )
+        }
+    }
     fun setCalendarType(type: CalendarType) { viewModelScope.launch { container.preferences.setCalendarType(type) } }
     fun setThemeMode(mode: ThemeMode) { viewModelScope.launch { container.preferences.setThemeMode(mode) } }
     fun setConvertIrrToToman(enabled: Boolean) { viewModelScope.launch { container.preferences.setConvertIrrToToman(enabled) } }

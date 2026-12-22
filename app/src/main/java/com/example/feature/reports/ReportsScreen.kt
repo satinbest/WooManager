@@ -22,6 +22,7 @@ import com.example.core.localization.AppLanguage
 import com.example.core.localization.LocalAppStrings
 import com.example.core.localization.PersianNumbers
 import com.example.domain.model.DateRangeFilter
+import com.example.domain.model.OrderStatusHelper
 import com.example.domain.usecase.AnalyticsCalculator
 import com.example.ui.WooAppViewModel
 import com.example.ui.theme.*
@@ -37,9 +38,13 @@ fun ReportsScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val store by viewModel.activeStore.collectAsStateWithLifecycle()
     val dash by viewModel.dashboardState.collectAsStateWithLifecycle()
+    val orderStatuses by viewModel.orderStatuses.collectAsStateWithLifecycle()
     val ordersState by viewModel.ordersState.collectAsStateWithLifecycle()
     val couponsState by viewModel.couponsState.collectAsStateWithLifecycle()
     val isFa = settings.language == AppLanguage.FA
+    val statusLabels = remember(orderStatuses) {
+        orderStatuses.associate { OrderStatusHelper.normalizeSlug(it.slug) to it.label }
+    }
     val currency = store?.currencyCode ?: "IRR"
     val m = dash.metrics
 
@@ -142,15 +147,24 @@ fun ReportsScreen(
                     Column(modifier = Modifier.padding(16.dp)) {
                         SectionHeader(title = if (isFa) "توزیع وضعیت سفارش‌ها" else "Orders by Status")
                         Spacer(Modifier.height(10.dp))
-                        WooDonutChart(
-                            segments = listOf(
+                        val reportSegments = if (m.statusCounts.isNotEmpty()) {
+                            m.statusCounts.entries
+                                .filter { it.value > 0 }
+                                .sortedByDescending { it.value }
+                                .map { (slug, count) ->
+                                    val (label, color) = orderStatusStyle(slug, isFa, statusLabels[slug])
+                                    DonutSegment(label, count.toFloat(), color)
+                                }
+                        } else {
+                            listOf(
                                 DonutSegment(if (isFa) "در انتظار" else "Pending", m.pendingCount.toFloat(), StatusPending),
                                 DonutSegment(if (isFa) "در حال انجام" else "Processing", m.processingCount.toFloat(), StatusProcessing),
                                 DonutSegment(if (isFa) "تکمیل‌شده" else "Completed", m.completedCount.toFloat(), StatusCompleted),
                                 DonutSegment(if (isFa) "لغوشده" else "Cancelled", m.cancelledCount.toFloat(), StatusCancelled),
                                 DonutSegment(if (isFa) "مستردشده" else "Refunded", m.refundedCount.toFloat(), StatusRefunded),
-                            ),
-                        )
+                            )
+                        }
+                        WooDonutChart(segments = reportSegments)
                     }
                 }
             }

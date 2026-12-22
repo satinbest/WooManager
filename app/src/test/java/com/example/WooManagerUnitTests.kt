@@ -173,4 +173,51 @@ class WooManagerUnitTests {
             server.shutdown()
         }
     }
+
+    @Test
+    fun orderStatusHelper_mergesCustomPluginStatusesAndStripsWcPrefix() {
+        val remote = listOf(
+            com.example.domain.model.OrderStatusOption(
+                slug = "wc-awaiting-shipment",
+                label = "آماده ارسال",
+                count = 7,
+                isCustom = true,
+            ),
+            com.example.domain.model.OrderStatusOption(
+                slug = "wc-processing",
+                label = "Processing",
+                count = 4,
+                isCustom = false,
+            ),
+        )
+        val merged = com.example.domain.model.OrderStatusHelper.mergeStatuses(
+            remote = remote,
+            extraOrderSlugs = listOf("wc-packed-vip", "completed"),
+            isFa = true,
+        )
+        val awaiting = merged.firstOrNull { it.slug == "awaiting-shipment" }
+        assertNotNull(awaiting)
+        assertEquals("آماده ارسال", awaiting?.label)
+        assertEquals(7, awaiting?.count)
+        assertTrue(awaiting?.isCustom == true)
+
+        val processing = merged.firstOrNull { it.slug == "processing" }
+        assertEquals("در حال انجام", processing?.label)
+        assertEquals(4, processing?.count)
+        assertFalse(processing?.isCustom == true)
+
+        val extra = merged.firstOrNull { it.slug == "packed-vip" }
+        assertNotNull(extra)
+        assertEquals("Packed Vip", extra?.label)
+        assertTrue(extra?.isCustom == true)
+    }
+
+    @Test
+    fun notificationInterval_clampsToWorkManagerBounds() {
+        assertEquals(15, com.example.feature.notifications.StoreNotificationHelper.clampIntervalMinutes(1))
+        assertEquals(15, com.example.feature.notifications.StoreNotificationHelper.clampIntervalMinutes(15))
+        assertEquals(45, com.example.feature.notifications.StoreNotificationHelper.clampIntervalMinutes(45))
+        assertEquals(10_080, com.example.feature.notifications.StoreNotificationHelper.clampIntervalMinutes(99_999))
+    }
 }
+

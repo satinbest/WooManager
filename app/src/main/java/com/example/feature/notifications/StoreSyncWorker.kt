@@ -20,6 +20,13 @@ import java.util.concurrent.TimeUnit
 object StoreNotificationHelper {
     const val CHANNEL_ID = "woomanager_store_alerts"
     private const val WORK_NAME = "woomanager_periodic_store_sync"
+    private const val IMMEDIATE_WORK_NAME = "woomanager_immediate_store_sync"
+    const val KEY_MANUAL_CHECK = "manual_check"
+    const val MIN_INTERVAL_MINUTES = 15
+    const val MAX_INTERVAL_MINUTES = 10_080 // 7 days
+
+    fun clampIntervalMinutes(intervalMinutes: Int): Int =
+        intervalMinutes.coerceIn(MIN_INTERVAL_MINUTES, MAX_INTERVAL_MINUTES)
 
     fun createChannel(context: Context) {
         val channel = NotificationChannel(
@@ -39,7 +46,7 @@ object StoreNotificationHelper {
             workManager.cancelUniqueWork(WORK_NAME)
             return
         }
-        val safeMinutes = intervalMinutes.coerceAtLeast(15).toLong()
+        val safeMinutes = clampIntervalMinutes(intervalMinutes).toLong()
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .setRequiresBatteryNotLow(true)
@@ -50,6 +57,22 @@ object StoreNotificationHelper {
         workManager.enqueueUniquePeriodicWork(
             WORK_NAME,
             ExistingPeriodicWorkPolicy.UPDATE,
+            request,
+        )
+    }
+
+    fun runImmediateCheck(context: Context) {
+        val workManager = WorkManager.getInstance(context)
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+        val request = OneTimeWorkRequestBuilder<StoreSyncWorker>()
+            .setConstraints(constraints)
+            .setInputData(workDataOf(KEY_MANUAL_CHECK to true))
+            .build()
+        workManager.enqueueUniqueWork(
+            IMMEDIATE_WORK_NAME,
+            ExistingWorkPolicy.REPLACE,
             request,
         )
     }
@@ -87,7 +110,8 @@ class StoreSyncWorker(
         val app = applicationContext as? WooManagerApp ?: return Result.success()
         val container = app.container
         val settings = container.preferences.settingsFlow.first()
-        if (!settings.notificationsEnabled) return Result.success()
+        val isManual = inputData.getBoolean(StoreNotificationHelper.KEY_MANUAL_CHECK, false)
+        if (!settings.notificationsEnabled && !isManual) return Result.success()
 
         val activeStore = container.credentialStore.getById(settings.activeStoreId)
             ?: container.credentialStore.getAll().firstOrNull()
