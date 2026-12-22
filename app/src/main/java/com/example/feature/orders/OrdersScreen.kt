@@ -65,6 +65,7 @@ fun OrdersScreen(
     val currency = store?.currencyCode ?: "IRR"
     val scope = rememberCoroutineScope()
     var showCreateDialog by remember { mutableStateOf(false) }
+    var invoiceTargetOrder by remember { mutableStateOf<Order?>(null) }
 
     val zoneId = remember(store?.timezone) {
         runCatching { ZoneId.of(store?.timezone ?: "UTC") }.getOrDefault(ZoneId.systemDefault())
@@ -264,20 +265,34 @@ fun OrdersScreen(
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            Text(
-                                                text = JalaliCalendar.formatDateTime(
-                                                    order.dateCreated, zoneId, settings.calendarType, settings.language,
-                                                ),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                            Text(
-                                                text = if (isFa) "${PersianNumbers.formatDigits(order.lineItems.sumOf { it.quantity }.toString(), true)} قلم کالا"
-                                                else "${order.lineItems.sumOf { it.quantity }} items",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = JalaliCalendar.formatDateTime(
+                                                        order.dateCreated, zoneId, settings.calendarType, settings.language,
+                                                    ),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                                Text(
+                                                    text = if (isFa) "${PersianNumbers.formatDigits(order.lineItems.sumOf { it.quantity }.toString(), true)} قلم کالا"
+                                                    else "${order.lineItems.sumOf { it.quantity }} items",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { invoiceTargetOrder = order },
+                                                modifier = Modifier.testTag("order_card_invoice_${order.id}"),
+                                            ) {
+                                                Icon(
+                                                    Icons.Outlined.ReceiptLong,
+                                                    contentDescription = if (isFa) "صدور فاکتور PDF" else "Invoice PDF",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(22.dp),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -337,6 +352,16 @@ fun OrdersScreen(
                     }
                 }
             },
+        )
+    }
+
+    invoiceTargetOrder?.let { target ->
+        InvoicePreviewDialog(
+            order = target,
+            store = store,
+            customStatusLabel = statusLabels[OrderStatusHelper.normalizeSlug(target.status)],
+            viewModel = viewModel,
+            onDismiss = { invoiceTargetOrder = null },
         )
     }
 }
@@ -418,6 +443,7 @@ fun OrderDetailScreen(
     var isCustomerNote by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showRefundDialog by remember { mutableStateOf(false) }
+    var showInvoiceDialog by remember { mutableStateOf(false) }
 
     val zoneId = remember(store?.timezone) {
         runCatching { ZoneId.of(store?.timezone ?: "UTC") }.getOrDefault(ZoneId.systemDefault())
@@ -456,6 +482,15 @@ fun OrderDetailScreen(
                 actions = {
                     val o = order
                     if (o != null) {
+                        IconButton(
+                            onClick = { showInvoiceDialog = true },
+                            modifier = Modifier.testTag("order_detail_invoice_icon"),
+                        ) {
+                            Icon(
+                                Icons.Outlined.ReceiptLong,
+                                contentDescription = if (isFa) "صدور فاکتور PDF" else "Invoice PDF",
+                            )
+                        }
                         IconButton(onClick = {
                             val summary = "${store?.name ?: "WooManager"} - #${o.number}\n" +
                                 "${o.customerDisplayName} | ${o.billing.phone}\n" +
@@ -548,6 +583,17 @@ fun OrderDetailScreen(
                                     label = { Text(label, style = MaterialTheme.typography.labelMedium) },
                                 )
                             }
+                        }
+                        Button(
+                            onClick = { showInvoiceDialog = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("open_invoice_dialog_button"),
+                        ) {
+                            Icon(Icons.Outlined.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (isFa) "صدور و ارسال فاکتور PDF مشتری" else "Generate Customer PDF Invoice")
                         }
                         if (isOnline && store?.canWrite != false) {
                             OutlinedButton(
@@ -789,6 +835,16 @@ fun OrderDetailScreen(
                     }
                 }
             },
+        )
+    }
+
+    if (showInvoiceDialog && order != null) {
+        InvoicePreviewDialog(
+            order = order!!,
+            store = store,
+            customStatusLabel = statusLabels[OrderStatusHelper.normalizeSlug(order!!.status)],
+            viewModel = viewModel,
+            onDismiss = { showInvoiceDialog = false },
         )
     }
 }

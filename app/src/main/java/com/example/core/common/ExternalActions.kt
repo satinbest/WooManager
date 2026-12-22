@@ -125,6 +125,117 @@ object ExternalActions {
         }.getOrDefault(false)
     }
 
+    fun sharePdf(
+        context: Context,
+        pdfFile: File,
+        title: String,
+    ): Boolean {
+        return runCatching {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                pdfFile,
+            )
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, title)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, title))
+            true
+        }.getOrDefault(false)
+    }
+
+    fun openPdf(
+        context: Context,
+        pdfFile: File,
+    ): Boolean {
+        return runCatching {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                pdfFile,
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/pdf")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun copyFileToUri(
+        context: Context,
+        sourceFile: File,
+        targetUri: Uri,
+    ): Boolean {
+        return runCatching {
+            context.contentResolver.openOutputStream(targetUri)?.use { out ->
+                sourceFile.inputStream().use { input -> input.copyTo(out) }
+            } ?: return false
+            true
+        }.getOrDefault(false)
+    }
+
+    fun printPdf(
+        context: Context,
+        pdfFile: File,
+        jobName: String,
+    ): Boolean {
+        return runCatching {
+            val printManager = context.getSystemService(Context.PRINT_SERVICE) as? android.print.PrintManager
+                ?: return false
+            val adapter = object : android.print.PrintDocumentAdapter() {
+                override fun onLayout(
+                    oldAttributes: android.print.PrintAttributes?,
+                    newAttributes: android.print.PrintAttributes?,
+                    cancellationSignal: android.os.CancellationSignal?,
+                    callback: LayoutResultCallback?,
+                    extras: android.os.Bundle?,
+                ) {
+                    if (cancellationSignal?.isCanceled == true) {
+                        callback?.onLayoutCancelled()
+                        return
+                    }
+                    val info = android.print.PrintDocumentInfo.Builder(pdfFile.name)
+                        .setContentType(android.print.PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                        .setPageCount(android.print.PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
+                        .build()
+                    callback?.onLayoutFinished(info, true)
+                }
+
+                override fun onWrite(
+                    pages: Array<out android.print.PageRange>?,
+                    destination: android.os.ParcelFileDescriptor?,
+                    cancellationSignal: android.os.CancellationSignal?,
+                    callback: WriteResultCallback?,
+                ) {
+                    if (destination == null) {
+                        callback?.onWriteFailed("Destination missing")
+                        return
+                    }
+                    try {
+                        pdfFile.inputStream().use { input ->
+                            java.io.FileOutputStream(destination.fileDescriptor).use { out ->
+                                input.copyTo(out)
+                            }
+                        }
+                        callback?.onWriteFinished(arrayOf(android.print.PageRange.ALL_PAGES))
+                    } catch (e: Exception) {
+                        callback?.onWriteFailed(e.message)
+                    }
+                }
+            }
+            val attrs = android.print.PrintAttributes.Builder()
+                .setMediaSize(android.print.PrintAttributes.MediaSize.ISO_A4)
+                .build()
+            printManager.print(jobName, adapter, attrs)
+            true
+        }.getOrDefault(false)
+    }
+
     fun createCameraOutputUri(context: Context): Uri {
         val dir = File(context.cacheDir, "camera").apply { mkdirs() }
         val file = File(dir, "capture_${System.currentTimeMillis()}.jpg")

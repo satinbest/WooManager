@@ -298,6 +298,88 @@ class WooManagerUnitTests {
         assertNull(parsed.apkDownloadUrl)
         assertTrue(parsed.safeApkFileName.endsWith(".apk"))
     }
+
+    @Test
+    fun invoicePdfGenerator_buildsAccurateTotalsAndSanitizesFileName() {
+        assertEquals("Invoice-WC_1042.pdf", com.example.core.common.InvoicePdfGenerator.sanitizeFileName("WC/1042"))
+        assertEquals("Invoice-order.pdf", com.example.core.common.InvoicePdfGenerator.sanitizeFileName("   "))
+
+        val billing = com.example.domain.model.Address(
+            firstName = "سارا",
+            lastName = "رضایی",
+            address1 = "تهران، خیابان ولیعصر",
+            city = "تهران",
+            phone = "09120000000",
+            email = "sara@example.com",
+        )
+        val order = com.example.domain.model.Order(
+            id = 42,
+            number = "1042",
+            status = "processing",
+            currency = "IRR",
+            dateCreated = "2026-12-22T10:00:00",
+            dateModified = "2026-12-22T10:00:00",
+            total = java.math.BigDecimal("1050000"),
+            subtotal = java.math.BigDecimal.ZERO, // triggers line-item subtotal derivation
+            discountTotal = java.math.BigDecimal("50000"),
+            shippingTotal = java.math.BigDecimal("100000"),
+            totalTax = java.math.BigDecimal.ZERO,
+            customerId = 7,
+            billing = billing,
+            shipping = billing, // identical — should be hidden as duplicate
+            paymentMethod = "zarinpal",
+            paymentMethodTitle = "درگاه زرین‌پال",
+            shippingMethodTitle = "پست پیشتاز",
+            customerNote = "لطفاً زنگ دوم را بزنید",
+            lineItems = listOf(
+                com.example.domain.model.OrderLineItem(
+                    id = 1,
+                    name = "کفش ورزشی",
+                    productId = 10,
+                    quantity = 2,
+                    subtotal = java.math.BigDecimal("1000000"),
+                    total = java.math.BigDecimal("1000000"),
+                    sku = "SHOE-01",
+                    price = java.math.BigDecimal.ZERO, // should derive 500,000 unit price
+                ),
+            ),
+            refunds = emptyList(),
+            totalRefunded = java.math.BigDecimal("200000"),
+        )
+        val store = com.example.domain.model.StoreConnection(
+            id = "s1",
+            name = "فروشگاه نمونه",
+            baseUrl = "https://myshop.ir/",
+            consumerKey = "ck_test",
+            consumerSecret = "cs_test",
+            currencyCode = "IRR",
+            timezone = "Asia/Tehran",
+        )
+        val profile = com.example.core.common.InvoiceSellerProfile(
+            name = "", // falls back to store name
+            phone = "02188888888",
+        )
+
+        val data = com.example.core.common.InvoicePdfGenerator.buildInvoiceData(
+            order = order,
+            store = store,
+            sellerProfile = profile,
+            customStatusLabel = null,
+            calendarType = com.example.core.localization.CalendarType.JALALI,
+            language = com.example.core.localization.AppLanguage.FA,
+            convertIrrToToman = true,
+        )
+
+        assertEquals("Invoice-1042.pdf", data.safeFileName)
+        assertEquals("فروشگاه نمونه", data.sellerName)
+        assertEquals("myshop.ir", data.sellerWebsite)
+        assertEquals("https://myshop.ir", data.sellerQrUrl)
+        assertNull(data.shippingAddress) // deduplicated against identical billing
+        assertEquals(java.math.BigDecimal("1000000"), data.subtotal)
+        assertEquals(java.math.BigDecimal("500000.00"), data.lines.first().unitPrice)
+        assertEquals(java.math.BigDecimal("850000"), data.netPayable)
+        assertEquals("در حال انجام", data.statusLabel)
+    }
 }
 
 

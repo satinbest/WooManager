@@ -773,6 +773,113 @@ fun SettingsScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
             }
 
             item {
+                var expanded by remember { mutableStateOf(false) }
+                var invName by remember(settings.invoiceSellerName) { mutableStateOf(settings.invoiceSellerName) }
+                var invPhone by remember(settings.invoiceSellerPhone) { mutableStateOf(settings.invoiceSellerPhone) }
+                var invAddress by remember(settings.invoiceSellerAddress) { mutableStateOf(settings.invoiceSellerAddress) }
+                var invPostal by remember(settings.invoiceSellerPostalCode) { mutableStateOf(settings.invoiceSellerPostalCode) }
+                var invTaxId by remember(settings.invoiceSellerTaxId) { mutableStateOf(settings.invoiceSellerTaxId) }
+                var invFooter by remember(settings.invoiceFooterNote) { mutableStateOf(settings.invoiceFooterNote) }
+
+                WooCard(modifier = Modifier.animateContentSize()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                SectionHeader(if (isFa) "فاکتور PDF سفارش‌ها" else "PDF Order Invoices")
+                                Text(
+                                    text = if (isFa) "تنظیم نام، تلفن، نشانی، کد اقتصادی و یادداشت پایین فاکتور مشتری"
+                                    else "Configure seller name, phone, address, tax ID & footer note",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(
+                                onClick = { expanded = !expanded },
+                                modifier = Modifier.testTag("settings_invoice_toggle"),
+                            ) {
+                                Text(if (expanded) (if (isFa) "بستن" else "Hide") else (if (isFa) "تنظیم" else "Edit"))
+                            }
+                        }
+                        AnimatedVisibility(visible = expanded) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = invName,
+                                    onValueChange = { invName = it },
+                                    label = { Text(if (isFa) "نام فروشنده / فروشگاه (خالی = نام سایت)" else "Seller / Store Name") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                OutlinedTextField(
+                                    value = invPhone,
+                                    onValueChange = { invPhone = it },
+                                    label = { Text(if (isFa) "شماره تماس فروشنده" else "Seller Phone") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                OutlinedTextField(
+                                    value = invAddress,
+                                    onValueChange = { invAddress = it },
+                                    label = { Text(if (isFa) "نشانی فروشگاه" else "Store Address") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    OutlinedTextField(
+                                        value = invPostal,
+                                        onValueChange = { invPostal = it },
+                                        label = { Text(if (isFa) "کد پستی" else "Postal Code") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    OutlinedTextField(
+                                        value = invTaxId,
+                                        onValueChange = { invTaxId = it },
+                                        label = { Text(if (isFa) "کد اقتصادی / ملی" else "Tax ID") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                OutlinedTextField(
+                                    value = invFooter,
+                                    onValueChange = { invFooter = it },
+                                    label = { Text(if (isFa) "یادداشت پایین فاکتور" else "Invoice Footer Note") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Button(
+                                    onClick = {
+                                        viewModel.saveInvoiceSellerProfile(
+                                            sellerName = invName,
+                                            phone = invPhone,
+                                            address = invAddress,
+                                            postalCode = invPostal,
+                                            taxId = invTaxId,
+                                            footerNote = invFooter,
+                                        )
+                                        expanded = false
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("settings_invoice_save_button"),
+                                ) {
+                                    Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (isFa) "ذخیره اطلاعات فاکتور" else "Save Invoice Profile")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
                 AppUpdateSectionCard(viewModel = viewModel)
             }
 

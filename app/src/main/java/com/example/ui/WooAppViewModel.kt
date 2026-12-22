@@ -638,6 +638,30 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun saveInvoiceSellerProfile(
+        sellerName: String,
+        phone: String,
+        address: String,
+        postalCode: String,
+        taxId: String,
+        footerNote: String,
+    ) {
+        viewModelScope.launch {
+            container.preferences.setInvoiceSellerProfile(
+                sellerName = sellerName,
+                phone = phone,
+                address = address,
+                postalCode = postalCode,
+                taxId = taxId,
+                footerNote = footerNote,
+            )
+            emitMessage(
+                if (settings.value.language == AppLanguage.FA) "اطلاعات فروشنده روی فاکتور ذخیره شد."
+                else "Invoice seller details saved."
+            )
+        }
+    }
+
     // ---------------- GitHub Releases Update Checker ----------------
     fun saveGithubRepoSlug(rawInput: String, checkNow: Boolean = true): Boolean {
         val isFa = settings.value.language == AppLanguage.FA
