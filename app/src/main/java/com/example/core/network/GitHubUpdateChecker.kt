@@ -23,7 +23,23 @@ data class GitHubReleaseInfo(
     val apkSizeBytes: Long,
     val publishedAt: String,
 ) {
-    /** Direct HTTPS download link (prefers attached .apk asset, falls back to GitHub Release page). */
+    val hasApkAsset: Boolean
+        get() = !apkDownloadUrl.isNullOrBlank() &&
+            apkDownloadUrl.startsWith("https://", ignoreCase = true)
+
+    /** Guaranteed sanitized filename ending in .apk so Android never saves it as .bin. */
+    val safeApkFileName: String
+        get() {
+            val raw = apkFileName?.trim().orEmpty()
+                .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val base = when {
+                raw.isBlank() -> "WooManager-v$versionName.apk"
+                raw.lowercase(Locale.US).endsWith(".apk") -> raw
+                else -> raw.substringBeforeLast('.') + ".apk"
+            }
+            return if (base.lowercase(Locale.US).endsWith(".apk")) base else "$base.apk"
+        }
+
     val preferredDownloadUrl: String
         get() = apkDownloadUrl?.takeIf { it.startsWith("https://", ignoreCase = true) } ?: htmlUrl
 
@@ -60,8 +76,8 @@ internal data class GitHubAssetDto(
 )
 
 /**
- * Checks public GitHub Releases over HTTPS for newer WooManager versions and surfaces changelog +
- * verified HTTPS download links opened in the device browser via zero-permission ACTION_VIEW intent.
+ * Checks public GitHub Releases over HTTPS for newer WooManager versions that include a real .apk asset.
+ * Strictly ignores .bin / non-APK assets.
  */
 object GitHubUpdateChecker {
     private val slugRegex = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -71,6 +87,11 @@ object GitHubUpdateChecker {
         .build()
 
     private val releaseAdapter = moshi.adapter(GitHubReleaseDto::class.java)
+    private val releaseListType = com.squareup.moshi.Types.newParameterizedType(
+        List::class.java,
+        GitHubReleaseDto::class.java,
+    )
+    private val releaseListAdapter = moshi.adapter<List<GitHubReleaseDto>>(releaseListType)
 
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -142,17 +163,19 @@ object GitHubUpdateChecker {
     fun isNewerVersion(latestTag: String, currentVersion: String): Boolean =
         compareVersions(latestTag, currentVersion) > 0
 
-    internal fun parseReleaseJson(json: String): GitHubReleaseInfo? {
-        val dto = runCatching { releaseAdapter.fromJson(json) }.getOrNull() ?: return null
+    private fun dtoToReleaseInfo(dto: GitHubReleaseDto): GitHubReleaseInfo? {
+        if (dto.draft == true) return null
         val tag = dto.tagName?.trim().orEmpty()
         val htmlUrl = dto.htmlUrl?.trim().orEmpty()
         if (tag.isBlank() || !htmlUrl.startsWith("https://", ignoreCase = true)) return null
 
+        // Strictly accept only genuine .apk files (never .bin, .zip, or unsigned/unknown binaries)
         val apkAsset = dto.assets.orEmpty().firstOrNull { asset ->
-            val url = asset.browserDownloadUrl.orEmpty()
-            val name = asset.name.orEmpty().lowercase(Locale.US)
+            val url = asset.browserDownloadUrl.orEmpty().trim()
+            val name = asset.name.orEmpty().trim().lowercase(Locale.US)
             url.startsWith("https://", ignoreCase = true) &&
-                (name.endsWith(".apk") || asset.contentType == "application/vnd.android.package-archive")
+                name.endsWith(".apk") &&
+                !name.endsWith(".bin")
         }
 
         return GitHubReleaseInfo(
@@ -166,6 +189,20 @@ object GitHubUpdateChecker {
             apkSizeBytes = apkAsset?.size ?: 0L,
             publishedAt = dto.publishedAt?.trim().orEmpty(),
         )
+    }
+
+    internal fun parseReleaseJson(json: String): GitHubReleaseInfo? {
+        val dto = runCatching { releaseAdapter.fromJson(json) }.getOrNull() ?: return null
+        return dtoToReleaseInfo(dto)
+    }
+
+    internal fun parseReleaseListBestApk(json: String): GitHubReleaseInfo? {
+        val list = runCatching { releaseListAdapter.fromJson(json) }.getOrNull().orEmpty()
+        val candidates = list.mapNotNull { dtoToReleaseInfo(it) }
+        return candidates
+            .filter { it.hasApkAsset }
+            .maxWithOrNull { a, b -> compareVersions(a.tagName, b.tagName) }
+            ?: candidates.maxWithOrNull { a, b -> compareVersions(a.tagName, b.tagName) }
     }
 
     suspend fun checkLatestRelease(
@@ -186,35 +223,67 @@ object GitHubUpdateChecker {
             .build()
 
         try {
+            var candidate: GitHubReleaseInfo? = null
+            var lastHttpCode = 0
+
+            // 1. Check /releases/latest first
             httpClient.newCall(request).execute().use { response ->
-                when {
-                    response.code == 404 -> UpdateCheckResult.Error(
-                        messageFa = "مخزن یا نسخه منتشرشده‌ای (Release) در گیت‌هاب یافت نشد. اگر مخزن خصوصی است آن را عمومی کنید یا آدرس را بررسی نمایید.",
-                        messageEn = "Repository or published release not found (404).",
-                    )
-                    response.code == 403 -> UpdateCheckResult.Error(
+                lastHttpCode = response.code
+                if (response.code == 403) {
+                    return@withContext UpdateCheckResult.Error(
                         messageFa = "محدودیت موقت درخواست به گیت‌هاب (Rate Limit). چند دقیقه دیگر دوباره تلاش کنید.",
                         messageEn = "GitHub API rate limit reached. Please retry later.",
                     )
-                    !response.isSuccessful -> UpdateCheckResult.Error(
-                        messageFa = "خطا در دریافت اطلاعات بروزرسانی (کد ${response.code}).",
-                        messageEn = "Failed to fetch release info (HTTP ${response.code}).",
-                    )
-                    else -> {
-                        val body = response.body?.string().orEmpty()
-                        val release = parseReleaseJson(body)
-                            ?: return@withContext UpdateCheckResult.Error(
-                                messageFa = "پاسخ دریافتی از گیت‌هاب قابل پردازش نبود.",
-                                messageEn = "Could not parse GitHub release response.",
-                            )
-                        if (isNewerVersion(release.tagName, currentVersion)) {
-                            UpdateCheckResult.UpdateAvailable(release)
-                        } else {
-                            UpdateCheckResult.UpToDate(currentVersion, release.tagName)
+                }
+                if (response.isSuccessful) {
+                    val body = response.body?.string().orEmpty()
+                    candidate = parseReleaseJson(body)
+                }
+            }
+
+            // 2. Fallback to /releases list if /releases/latest returned 404 or had no .apk asset
+            if (candidate == null || !candidate!!.hasApkAsset) {
+                val listReq = Request.Builder()
+                    .url("https://api.github.com/repos/$slug/releases?per_page=10")
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", "WooManager-Android/$currentVersion")
+                    .build()
+                httpClient.newCall(listReq).execute().use { response ->
+                    if (response.isSuccessful) {
+                        val listBody = response.body?.string().orEmpty()
+                        val best = parseReleaseListBestApk(listBody)
+                        if (best != null && (candidate == null || best.hasApkAsset)) {
+                            candidate = best
                         }
+                    } else if (lastHttpCode == 0) {
+                        lastHttpCode = response.code
                     }
                 }
             }
+
+            val release = candidate ?: return@withContext when (lastHttpCode) {
+                404 -> UpdateCheckResult.Error(
+                    messageFa = "هنوز هیچ Release حاوی فایل APK در این مخزن گیت‌هاب منتشر نشده است.",
+                    messageEn = "No published release with an APK was found (404).",
+                )
+                else -> UpdateCheckResult.Error(
+                    messageFa = "خطا در دریافت اطلاعات بروزرسانی از گیت‌هاب (کد $lastHttpCode).",
+                    messageEn = "Failed to fetch release info (HTTP $lastHttpCode).",
+                )
+            }
+
+            if (!isNewerVersion(release.tagName, currentVersion)) {
+                return@withContext UpdateCheckResult.UpToDate(currentVersion, release.tagName)
+            }
+
+            if (!release.hasApkAsset) {
+                return@withContext UpdateCheckResult.Error(
+                    messageFa = "نسخه جدید ${release.tagName} در گیت‌هاب ثبت شده، اما فایل APK آن هنوز آماده نشده است (فایل .bin پذیرفته نمی‌شود).",
+                    messageEn = "Release ${release.tagName} exists, but no .apk file is attached yet.",
+                )
+            }
+
+            UpdateCheckResult.UpdateAvailable(release)
         } catch (_: IOException) {
             UpdateCheckResult.Error(
                 messageFa = "خطا در اتصال به گیت‌هاب. اتصال اینترنت را بررسی کنید.",

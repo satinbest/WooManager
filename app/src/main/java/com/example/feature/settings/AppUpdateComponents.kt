@@ -172,9 +172,9 @@ fun AppUpdateDialog(
 
                 Text(
                     text = if (isFa) {
-                        "دانلود از طریق مرورگر گوشی انجام می‌شود و پس از اتمام دانلود می‌توانید فایل APK را روی نسخه فعلی نصب کنید."
+                        "فایل با فرمت واقعی APK و توسط مدیر دانلود اندروید ذخیره می‌شود تا با پسوند .bin دانلود نشود. پس از پایان دانلود، روی اعلان آن بزنید تا نصب شود."
                     } else {
-                        "Opens the official HTTPS download in your browser so you can install the APK over the current version."
+                        "Downloaded via Android DownloadManager with the real .apk MIME type (never .bin). Tap the completed notification to install."
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -195,8 +195,20 @@ fun AppUpdateDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val opened = ExternalActions.openHttpsUrl(context, release.preferredDownloadUrl)
-                    if (opened) onDismiss(false)
+                    val downloadUrl = release.apkDownloadUrl
+                    if (!downloadUrl.isNullOrBlank()) {
+                        ExternalActions.downloadApkViaSystemManager(
+                            context = context,
+                            url = downloadUrl,
+                            fileName = release.safeApkFileName,
+                            title = release.safeApkFileName,
+                            description = if (isFa) "در حال دانلود فایل APK نسخه ${release.versionName}"
+                            else "Downloading WooManager ${release.versionName} APK",
+                        )
+                    } else {
+                        ExternalActions.openHttpsUrl(context, release.htmlUrl)
+                    }
+                    onDismiss(false)
                 },
                 modifier = Modifier
                     .height(48.dp)
@@ -204,7 +216,7 @@ fun AppUpdateDialog(
             ) {
                 Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (isFa) "دانلود نسخه جدید" else "Download Update")
+                Text(if (isFa) "دانلود فایل APK" else "Download APK")
             }
         },
         dismissButton = {
@@ -425,16 +437,29 @@ fun AppUpdateSectionCard(
                     )
                 }
                 val rel = updateState.availableRelease
-                if (rel != null) {
+                if (rel != null && rel.hasApkAsset) {
                     FilledTonalButton(
-                        onClick = { ExternalActions.openHttpsUrl(context, rel.preferredDownloadUrl) },
+                        onClick = {
+                            ExternalActions.downloadApkViaSystemManager(
+                                context = context,
+                                url = rel.apkDownloadUrl!!,
+                                fileName = rel.safeApkFileName,
+                                title = rel.safeApkFileName,
+                                description = if (isFa) "در حال دانلود فایل APK نسخه ${rel.versionName}"
+                                else "Downloading WooManager ${rel.versionName} APK",
+                            )
+                            viewModel.emitMessage(
+                                if (isFa) "دانلود ${rel.safeApkFileName} آغاز شد؛ پس از اتمام روی اعلان آن بزنید."
+                                else "Downloading ${rel.safeApkFileName}; tap the notification when done."
+                            )
+                        },
                         modifier = Modifier
                             .height(48.dp)
                             .testTag("quick_download_update_button"),
                     ) {
                         Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isFa) "دانلود" else "Download")
+                        Text(if (isFa) "دانلود APK" else "Get APK")
                     }
                 }
             }

@@ -61,27 +61,39 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug
 
-      - name: Prepare APK file
-        run: cp app/build/outputs/apk/debug/app-debug.apk WooManager-v1.0.2-debug.apk
+      - name: Prepare and verify APK file
+        id: apk
+        run: |
+          VERSION_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n1)
+          VERSION_NAME="${VERSION_NAME:-1.0.2}"
+          APK_NAME="WooManager-v${VERSION_NAME}-debug.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$APK_NAME"
+          test -s "$APK_NAME"
+          ls -lh "$APK_NAME"
+          echo "version=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "filename=$APK_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: WooManager-debug-apk
-          path: WooManager-v1.0.2-debug.apk
+          name: WooManager-apk
+          path: ${{ steps.apk.outputs.filename }}
+          if-no-files-found: error
 
-      - name: Create GitHub Release with APK
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+      - name: Create or update GitHub Release with APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
-          name: WooManager ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.apk.outputs.tag) }}
+          name: WooManager ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.apk.outputs.tag) }}
           body: |
-            نسخه ۱.۰.۲ اپلیکیشن بومی اندروید WooManager:
+            نسخه ${{ steps.apk.outputs.version }} اپلیکیشن بومی اندروید WooManager:
             - استفاده از کلید امضای ثابت در GitHub Actions (پشتیبانی از Secret `DEBUG_KEYSTORE_BASE64` و کش دائمی) برای نصب بی‌دردسر آپدیت‌ها روی نسخه قبلی
-            - پشتیبانی کامل از وضعیت‌های سفارشی (Custom Order Statuses) ثبت‌شده توسط افزونه‌های فروشگاه در لیست، فیلترها، جزئیات و نمودارها
-            - رفع کامل مشکل قفل اثر انگشت / بیومتریک (اصلاح تداخل راه‌اندازی، سازگاری با API 26-29 و تأیید هنگام فعال‌سازی)
-            - افزودن انیمیشن‌های روان در جابه‌جایی صفحات، نمودارها، آیکون بروزرسانی و صفحه قفل
-            - امکان وارد کردن دستی بازه بررسی اعلان‌ها (دقیقه / ساعت) به‌همراه دکمه بررسی فوری الان
-          files: WooManager-v1.0.2-debug.apk
+            - پشتیبانی کامل از وضعیت‌های سفارشی (Custom Order Statuses) در لیست، فیلترها، جزئیات و نمودارها
+            - رفع کامل مشکل قفل اثر انگشت / بیومتریک
+            - انیمیشن‌های روان در صفحات، نمودارها و صفحه قفل
+            - زمان‌بندی دستی بازه بررسی اعلان‌ها (دقیقه / ساعت) به‌همراه دکمه بررسی فوری الان
+            - بررسی بروزرسانی از GitHub Releases با فیلتر دقیق فایل `.apk` (بدون پسوند `.bin`) و دانلود با DownloadManager
+          files: ${{ steps.apk.outputs.filename }}
+          make_latest: true
           generate_release_notes: true

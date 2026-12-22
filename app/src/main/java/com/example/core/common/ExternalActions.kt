@@ -45,6 +45,51 @@ object ExternalActions {
         return launchSafely(context, intent)
     }
 
+    /**
+     * Downloads a verified HTTPS .apk asset using Android's system DownloadManager with the
+     * explicit APK MIME type and .apk filename so the OS never renames it to .bin.
+     * Uses zero prohibited package-install permissions.
+     */
+    fun downloadApkViaSystemManager(
+        context: Context,
+        url: String,
+        fileName: String,
+        title: String,
+        description: String,
+    ): Boolean {
+        val cleanedUrl = url.trim()
+        if (!cleanedUrl.startsWith("https://", ignoreCase = true)) return false
+
+        val safeBase = fileName.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val safeApkName = when {
+            safeBase.isBlank() -> "WooManager-update.apk"
+            safeBase.lowercase().endsWith(".apk") -> safeBase
+            else -> safeBase.substringBeforeLast('.') + ".apk"
+        }
+
+        return runCatching {
+            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+            val request = android.app.DownloadManager.Request(Uri.parse(cleanedUrl))
+                .setTitle(title.ifBlank { safeApkName })
+                .setDescription(description)
+                .setMimeType("application/vnd.android.package-archive")
+                .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setAllowedOverMetered(true)
+                .setAllowedOverRoaming(true)
+
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                request.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, safeApkName)
+            } else {
+                request.setDestinationInExternalFilesDir(context, android.os.Environment.DIRECTORY_DOWNLOADS, safeApkName)
+            }
+
+            dm.enqueue(request)
+            true
+        }.getOrElse {
+            openHttpsUrl(context, cleanedUrl)
+        }
+    }
+
     fun shareText(context: Context, text: String, title: String = ""): Boolean {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"

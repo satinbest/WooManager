@@ -273,6 +273,32 @@ class WooManagerUnitTests {
         assertTrue(parsed?.changelog?.contains("بهبود سرعت") == true)
         assertTrue(parsed?.preferredDownloadUrl?.startsWith("https://github.com/") == true)
     }
+
+    @Test
+    fun githubUpdateChecker_rejectsBinAssetsAndEnforcesApkExtension() {
+        val binOnlyJson = """
+            {
+              "tag_name": "v1.0.5",
+              "name": "WooManager v1.0.5",
+              "body": "Notes",
+              "html_url": "https://github.com/ali/WooManager/releases/tag/v1.0.5",
+              "assets": [
+                {
+                  "name": "WooManager-v1.0.5.bin",
+                  "size": 123456,
+                  "browser_download_url": "https://github.com/ali/WooManager/releases/download/v1.0.5/WooManager-v1.0.5.bin",
+                  "content_type": "application/vnd.android.package-archive"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = com.example.core.network.GitHubUpdateChecker.parseReleaseJson(binOnlyJson)
+        assertNotNull(parsed)
+        assertFalse(parsed!!.hasApkAsset)
+        assertNull(parsed.apkDownloadUrl)
+        assertTrue(parsed.safeApkFileName.endsWith(".apk"))
+    }
 }
+
 
 
