@@ -6,9 +6,13 @@ import com.example.AppContainer
 import com.example.core.common.AppError
 import com.example.core.common.AppResult
 import com.example.core.common.UrlValidator
+import com.example.BuildConfig
 import com.example.core.localization.AppLanguage
 import com.example.core.localization.CalendarType
 import com.example.core.localization.ThemeMode
+import com.example.core.network.GitHubReleaseInfo
+import com.example.core.network.GitHubUpdateChecker
+import com.example.core.network.UpdateCheckResult
 import com.example.core.security.UserSettings
 import com.example.domain.model.*
 import kotlinx.coroutines.Job
@@ -49,6 +53,14 @@ data class DashboardUiState(
     val selectedRange: DateRangeFilter = DateRangeFilter.LAST_7_DAYS,
     val customStart: LocalDate? = null,
     val customEnd: LocalDate? = null,
+)
+
+data class AppUpdateUiState(
+    val isChecking: Boolean = false,
+    val availableRelease: GitHubReleaseInfo? = null,
+    val upToDateTag: String? = null,
+    val errorMessage: String? = null,
+    val showUpdateDialog: Boolean = false,
 )
 
 class WooAppViewModel(val container: AppContainer) : ViewModel() {
@@ -104,6 +116,9 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
     private val _orderStatuses = MutableStateFlow(OrderStatusHelper.standardStatuses(isFa = true))
     val orderStatuses: StateFlow<List<OrderStatusOption>> = _orderStatuses.asStateFlow()
 
+    private val _updateState = MutableStateFlow(AppUpdateUiState())
+    val updateState: StateFlow<AppUpdateUiState> = _updateState.asStateFlow()
+
     private val _toastMessage = MutableSharedFlow<String>()
     val toastMessage: SharedFlow<String> = _toastMessage.asSharedFlow()
 
@@ -122,6 +137,11 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
                 isFa = loadedSettings.language == AppLanguage.FA,
             )
             _isSettingsLoaded.value = true
+
+            // Automatically check GitHub Releases once per app launch if a repo is configured
+            if (loadedSettings.autoCheckUpdates && loadedSettings.githubRepoSlug.isNotBlank() && container.networkMonitor.isOnlineNow()) {
+                checkForAppUpdates(manual = false)
+            }
         }
         viewModelScope.launch {
             activeStore.filterNotNull().distinctUntilChangedBy { it.id }.collect { store ->
@@ -615,6 +635,135 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             container.preferences.setNotificationsEnabled(enabled)
             container.preferences.setNotificationIntervalMinutes(intervalMinutes)
+        }
+    }
+
+    // ---------------- GitHub Releases Update Checker ----------------
+    fun saveGithubRepoSlug(rawInput: String, checkNow: Boolean = true): Boolean {
+        val isFa = settings.value.language == AppLanguage.FA
+        val cleaned = rawInput.trim()
+        if (cleaned.isEmpty()) {
+            viewModelScope.launch {
+                container.preferences.setGithubRepoSlug("")
+                _updateState.value = AppUpdateUiState()
+                emitMessage(if (isFa) "آدرس مخزن گیت‌هاب پاک شد." else "GitHub repository cleared.")
+            }
+            return true
+        }
+        val normalized = GitHubUpdateChecker.normalizeRepoSlug(cleaned)
+        if (normalized == null) {
+            _updateState.update {
+                it.copy(
+                    errorMessage = if (isFa) "فرمت مخزن معتبر نیست. مثال: username/WooManager"
+                    else "Invalid repository format. Example: username/WooManager"
+                )
+            }
+            return false
+        }
+        viewModelScope.launch {
+            container.preferences.setGithubRepoSlug(normalized)
+            container.preferences.setDismissedUpdateTag("")
+            _updateState.update { it.copy(errorMessage = null, upToDateTag = null) }
+            emitMessage(if (isFa) "مخزن $normalized ذخیره شد." else "Saved repository $normalized.")
+            if (checkNow) checkForAppUpdates(manual = true, overrideRepo = normalized)
+        }
+        return true
+    }
+
+    fun setAutoCheckUpdates(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setAutoCheckUpdates(enabled) }
+    }
+
+    fun checkForAppUpdates(manual: Boolean = true, overrideRepo: String? = null) {
+        val prefs = settings.value
+        val isFa = prefs.language == AppLanguage.FA
+        val repo = (overrideRepo ?: prefs.githubRepoSlug).trim()
+        if (repo.isBlank()) {
+            if (manual) {
+                _updateState.update {
+                    it.copy(
+                        isChecking = false,
+                        errorMessage = if (isFa) "ابتدا آدرس مخزن گیت‌هاب پروژه (مثل username/WooManager) را وارد و ذخیره کنید."
+                        else "Enter and save the GitHub repository first (e.g. username/WooManager).",
+                    )
+                }
+            }
+            return
+        }
+        if (!container.networkMonitor.isOnlineNow()) {
+            if (manual) {
+                _updateState.update {
+                    it.copy(
+                        isChecking = false,
+                        errorMessage = if (isFa) "برای بررسی بروزرسانی نیاز به اتصال اینترنت است."
+                        else "Internet connection is required to check for updates.",
+                    )
+                }
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _updateState.update { it.copy(isChecking = true, errorMessage = null, upToDateTag = null) }
+            when (val res = GitHubUpdateChecker.checkLatestRelease(repo, BuildConfig.VERSION_NAME)) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    val skipped = !manual && res.release.tagName == prefs.dismissedUpdateTag
+                    _updateState.update {
+                        it.copy(
+                            isChecking = false,
+                            availableRelease = res.release,
+                            upToDateTag = null,
+                            errorMessage = null,
+                            showUpdateDialog = !skipped,
+                        )
+                    }
+                    if (manual && !skipped) {
+                        emitMessage(
+                            if (isFa) "نسخه جدید ${res.release.tagName} در دسترس است!"
+                            else "New version ${res.release.tagName} available!"
+                        )
+                    }
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    _updateState.update {
+                        it.copy(
+                            isChecking = false,
+                            availableRelease = null,
+                            upToDateTag = res.latestTag,
+                            errorMessage = null,
+                            showUpdateDialog = false,
+                        )
+                    }
+                    if (manual) {
+                        emitMessage(
+                            if (isFa) "برنامه روی آخرین نسخه (${res.currentVersion}) است."
+                            else "App is up to date (${res.currentVersion})."
+                        )
+                    }
+                }
+                is UpdateCheckResult.Error -> {
+                    _updateState.update {
+                        it.copy(
+                            isChecking = false,
+                            errorMessage = if (manual) (if (isFa) res.messageFa else res.messageEn) else null,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun openUpdateDialog() {
+        if (_updateState.value.availableRelease != null) {
+            _updateState.update { it.copy(showUpdateDialog = true) }
+        }
+    }
+
+    fun dismissUpdateDialog(skipThisVersion: Boolean = false) {
+        val tag = _updateState.value.availableRelease?.tagName.orEmpty()
+        _updateState.update { it.copy(showUpdateDialog = false) }
+        if (skipThisVersion && tag.isNotBlank()) {
+            viewModelScope.launch { container.preferences.setDismissedUpdateTag(tag) }
         }
     }
 

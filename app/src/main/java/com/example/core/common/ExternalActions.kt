@@ -36,6 +36,15 @@ object ExternalActions {
         return launchSafely(context, intent)
     }
 
+    fun openHttpsUrl(context: Context, url: String): Boolean {
+        val cleaned = url.trim()
+        if (!cleaned.startsWith("https://", ignoreCase = true)) return false
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(cleaned)).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+        }
+        return launchSafely(context, intent)
+    }
+
     fun shareText(context: Context, text: String, title: String = ""): Boolean {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"

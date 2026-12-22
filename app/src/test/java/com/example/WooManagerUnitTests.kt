@@ -219,5 +219,60 @@ class WooManagerUnitTests {
         assertEquals(45, com.example.feature.notifications.StoreNotificationHelper.clampIntervalMinutes(45))
         assertEquals(10_080, com.example.feature.notifications.StoreNotificationHelper.clampIntervalMinutes(99_999))
     }
+
+    @Test
+    fun githubUpdateChecker_normalizesSlugsAndRejectsInvalidHosts() {
+        assertEquals("ali/WooManager", com.example.core.network.GitHubUpdateChecker.normalizeRepoSlug("ali/WooManager"))
+        assertEquals("ali/WooManager", com.example.core.network.GitHubUpdateChecker.normalizeRepoSlug("https://github.com/ali/WooManager"))
+        assertEquals("ali/WooManager", com.example.core.network.GitHubUpdateChecker.normalizeRepoSlug("https://github.com/ali/WooManager/releases"))
+        assertEquals("ali/WooManager", com.example.core.network.GitHubUpdateChecker.normalizeRepoSlug("github.com/ali/WooManager.git"))
+        assertNull(com.example.core.network.GitHubUpdateChecker.normalizeRepoSlug("https://evil.com/ali/WooManager"))
+        assertNull(com.example.core.network.GitHubUpdateChecker.normalizeRepoSlug("only-owner"))
+        assertNull(com.example.core.network.GitHubUpdateChecker.normalizeRepoSlug(""))
+    }
+
+    @Test
+    fun githubUpdateChecker_comparesSemanticVersionsAccurately() {
+        assertTrue(com.example.core.network.GitHubUpdateChecker.isNewerVersion("v1.0.3", "1.0.2"))
+        assertTrue(com.example.core.network.GitHubUpdateChecker.isNewerVersion("v1.0.10", "1.0.2"))
+        assertTrue(com.example.core.network.GitHubUpdateChecker.isNewerVersion("2.0.0", "1.9.9"))
+        assertFalse(com.example.core.network.GitHubUpdateChecker.isNewerVersion("v1.0.2", "1.0.2"))
+        assertFalse(com.example.core.network.GitHubUpdateChecker.isNewerVersion("v1.0.1", "1.0.2"))
+    }
+
+    @Test
+    fun githubUpdateChecker_parsesReleaseJsonAndPrefersHttpsApkAsset() {
+        val sampleJson = """
+            {
+              "tag_name": "v1.0.3",
+              "name": "WooManager v1.0.3",
+              "body": "- رفع باگ‌ها\n- بهبود سرعت",
+              "html_url": "https://github.com/ali/WooManager/releases/tag/v1.0.3",
+              "published_at": "2026-12-22T10:00:00Z",
+              "assets": [
+                {
+                  "name": "insecure.apk",
+                  "size": 1000,
+                  "browser_download_url": "http://example.com/insecure.apk"
+                },
+                {
+                  "name": "WooManager-v1.0.3-debug.apk",
+                  "size": 28311552,
+                  "browser_download_url": "https://github.com/ali/WooManager/releases/download/v1.0.3/WooManager-v1.0.3-debug.apk",
+                  "content_type": "application/vnd.android.package-archive"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = com.example.core.network.GitHubUpdateChecker.parseReleaseJson(sampleJson)
+        assertNotNull(parsed)
+        assertEquals("v1.0.3", parsed?.tagName)
+        assertEquals("1.0.3", parsed?.versionName)
+        assertEquals("WooManager-v1.0.3-debug.apk", parsed?.apkFileName)
+        assertEquals("27.0 MB", parsed?.formattedApkSizeMb)
+        assertTrue(parsed?.changelog?.contains("بهبود سرعت") == true)
+        assertTrue(parsed?.preferredDownloadUrl?.startsWith("https://github.com/") == true)
+    }
 }
+
 

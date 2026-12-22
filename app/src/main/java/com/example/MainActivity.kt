@@ -251,9 +251,21 @@ private fun WooMainShell(
     isRtl: Boolean,
 ) {
     val strings = LocalAppStrings.current
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+
+    if (updateState.showUpdateDialog && updateState.availableRelease != null) {
+        AppUpdateDialog(
+            release = updateState.availableRelease!!,
+            isFa = settings.language.isRtl,
+            calendarType = settings.calendarType,
+            language = settings.language,
+            onDismiss = { skip -> viewModel.dismissUpdateDialog(skipThisVersion = skip) },
+        )
+    }
 
     val tabs = remember(strings) {
         listOf(

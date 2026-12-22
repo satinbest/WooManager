@@ -773,6 +773,10 @@ fun SettingsScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
             }
 
             item {
+                AppUpdateSectionCard(viewModel = viewModel)
+            }
+
+            item {
                 OutlinedButton(
                     onClick = { viewModel.clearActiveStoreCache() },
                     modifier = Modifier.fillMaxWidth(),
@@ -823,6 +827,9 @@ fun AboutAndSystemScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
                         )
                     }
                 }
+            }
+            item {
+                AppUpdateSectionCard(viewModel = viewModel)
             }
             info?.let { sys ->
                 item {

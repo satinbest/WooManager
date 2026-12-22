@@ -6,6 +6,7 @@
 - Fixed **biometric/fingerprint app lock** startup bypass (now awaits DataStore emission directly via `settingsFlow.first()`), fixed API 26–29 `BiometricPrompt` compatibility (`setDeviceCredentialAllowed(true)` with fallback), ignored cancel error toasts, added window-focus delay, surfaced clear error messages, and required biometric verification when enabling the lock in Settings.
 - Added smooth animations across the app: `AnimatedContent` root gate, RTL-aware `NavHost` enter/exit transitions, animated `WooAreaLineChart` / `WooBarChart` / `WooDonutChart` reveals, pulsing fingerprint lock icon, rotating refresh icon, and `animateContentSize()` cards.
 - Added **manual custom notification check interval** input (minutes/hours, validated against WorkManager's 15-minute minimum and 7-day maximum) plus an immediate **Check Now** one-time sync trigger.
+- Added **GitHub Releases Update Checker** (auto-check on launch & manual check from Settings/About, semantic version comparison, full changelog dialog, APK size display, and safe HTTPS download link via browser intent).
 
 ## 1.0.1 (2026-12-19)
 - Bundled full Persian/Arabic + Latin static **Vazirmatn** font weights (`Regular`, `Medium`, `SemiBold`, `Bold`, ~120 KB each) replacing the previous Latin-only subset so Persian UI text renders cleanly in Vazirmatn everywhere.

@@ -24,6 +24,9 @@ data class UserSettings(
     val notificationIntervalMinutes: Int = 30,
     val lowStockThreshold: Int = 5,
     val activeStoreId: String = "",
+    val githubRepoSlug: String = "",
+    val autoCheckUpdates: Boolean = true,
+    val dismissedUpdateTag: String = "",
 )
 
 class AppPreferences(private val context: Context) {
@@ -37,6 +40,9 @@ class AppPreferences(private val context: Context) {
         val NOTIFICATION_INTERVAL = intPreferencesKey("notification_interval_min")
         val LOW_STOCK_THRESHOLD = intPreferencesKey("low_stock_threshold")
         val ACTIVE_STORE_ID = stringPreferencesKey("active_store_id")
+        val GITHUB_REPO_SLUG = stringPreferencesKey("github_repo_slug")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val DISMISSED_UPDATE_TAG = stringPreferencesKey("dismissed_update_tag")
     }
 
     val settingsFlow: Flow<UserSettings> = context.appPrefsDataStore.data.map { prefs ->
@@ -56,6 +62,9 @@ class AppPreferences(private val context: Context) {
             notificationIntervalMinutes = (prefs[Keys.NOTIFICATION_INTERVAL] ?: 30).coerceAtLeast(15),
             lowStockThreshold = (prefs[Keys.LOW_STOCK_THRESHOLD] ?: 5).coerceAtLeast(1),
             activeStoreId = prefs[Keys.ACTIVE_STORE_ID] ?: "",
+            githubRepoSlug = prefs[Keys.GITHUB_REPO_SLUG] ?: "",
+            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+            dismissedUpdateTag = prefs[Keys.DISMISSED_UPDATE_TAG] ?: "",
         )
     }
 
@@ -93,5 +102,17 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setActiveStoreId(storeId: String) {
         context.appPrefsDataStore.edit { it[Keys.ACTIVE_STORE_ID] = storeId }
+    }
+
+    suspend fun setGithubRepoSlug(slug: String) {
+        context.appPrefsDataStore.edit { it[Keys.GITHUB_REPO_SLUG] = slug.trim() }
+    }
+
+    suspend fun setAutoCheckUpdates(enabled: Boolean) {
+        context.appPrefsDataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
+    }
+
+    suspend fun setDismissedUpdateTag(tag: String) {
+        context.appPrefsDataStore.edit { it[Keys.DISMISSED_UPDATE_TAG] = tag.trim() }
     }
 }
