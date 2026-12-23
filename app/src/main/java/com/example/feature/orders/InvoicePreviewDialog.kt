@@ -169,6 +169,7 @@ fun InvoicePreviewDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
+                .widthIn(max = 1060.dp)
                 .fillMaxHeight(0.92f)
                 .padding(horizontal = 12.dp),
             shape = RoundedCornerShape(24.dp),
@@ -221,230 +222,273 @@ fun InvoicePreviewDialog(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                // Scrollable Body: Controls + Seller Editor + Live Preview
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
-                        .padding(14.dp)
-                        .animateContentSize(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    // Quick option chips
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                val controlsSection: @Composable () -> Unit = {
+                    Column(
+                        modifier = Modifier.animateContentSize(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        FilterChip(
-                            selected = invoiceLang == AppLanguage.FA,
-                            onClick = { invoiceLang = AppLanguage.FA },
-                            label = { Text(if (appIsFa) "فاکتور فارسی" else "Persian") },
-                            modifier = Modifier.testTag("invoice_lang_fa_chip"),
-                        )
-                        FilterChip(
-                            selected = invoiceLang == AppLanguage.EN,
-                            onClick = { invoiceLang = AppLanguage.EN },
-                            label = { Text("English") },
-                            modifier = Modifier.testTag("invoice_lang_en_chip"),
-                        )
-                        if (showTomanToggle) {
+                        // Quick option chips
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             FilterChip(
-                                selected = convertToToman,
-                                onClick = { convertToToman = !convertToToman },
-                                label = {
-                                    Text(
-                                        if (appIsFa) (if (convertToToman) "تومان" else "ریال")
-                                        else (if (convertToToman) "Toman" else "IRR")
-                                    )
-                                },
-                                modifier = Modifier.testTag("invoice_toman_chip"),
+                                selected = invoiceLang == AppLanguage.FA,
+                                onClick = { invoiceLang = AppLanguage.FA },
+                                label = { Text(if (appIsFa) "فاکتور فارسی" else "Persian") },
+                                modifier = Modifier.testTag("invoice_lang_fa_chip"),
                             )
-                        }
-                    }
-
-                    // Toggle Seller Info Editor
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.Storefront,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
-                                    Text(
-                                        text = if (appIsFa) "مشخصات فروشنده روی فاکتور" else "Seller Details on Invoice",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                                TextButton(
-                                    onClick = { showSellerEditor = !showSellerEditor },
-                                    modifier = Modifier.testTag("toggle_invoice_seller_editor"),
-                                ) {
-                                    Text(
-                                        if (showSellerEditor) {
-                                            if (appIsFa) "بستن" else "Hide"
-                                        } else {
-                                            if (appIsFa) "ویرایش" else "Edit"
-                                        }
-                                    )
-                                }
-                            }
-
-                            AnimatedVisibility(visible = showSellerEditor) {
-                                Column(
-                                    modifier = Modifier.padding(top = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    OutlinedTextField(
-                                        value = sellerName,
-                                        onValueChange = { sellerName = it },
-                                        label = { Text(if (appIsFa) "نام فروشگاه / فروشنده" else "Seller / Store Name") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    OutlinedTextField(
-                                        value = sellerPhone,
-                                        onValueChange = { sellerPhone = it },
-                                        label = { Text(if (appIsFa) "شماره تماس" else "Phone") },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    OutlinedTextField(
-                                        value = sellerAddress,
-                                        onValueChange = { sellerAddress = it },
-                                        label = { Text(if (appIsFa) "نشانی فروشگاه" else "Address") },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        OutlinedTextField(
-                                            value = sellerPostalCode,
-                                            onValueChange = { sellerPostalCode = it },
-                                            label = { Text(if (appIsFa) "کد پستی" else "Postal Code") },
-                                            singleLine = true,
-                                            modifier = Modifier.weight(1f),
+                            FilterChip(
+                                selected = invoiceLang == AppLanguage.EN,
+                                onClick = { invoiceLang = AppLanguage.EN },
+                                label = { Text("English") },
+                                modifier = Modifier.testTag("invoice_lang_en_chip"),
+                            )
+                            if (showTomanToggle) {
+                                FilterChip(
+                                    selected = convertToToman,
+                                    onClick = { convertToToman = !convertToToman },
+                                    label = {
+                                        Text(
+                                            if (appIsFa) (if (convertToToman) "تومان" else "ریال")
+                                            else (if (convertToToman) "Toman" else "IRR")
                                         )
-                                        OutlinedTextField(
-                                            value = sellerTaxId,
-                                            onValueChange = { sellerTaxId = it },
-                                            label = { Text(if (appIsFa) "کد اقتصادی / ملی" else "Tax ID") },
-                                            singleLine = true,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                    }
-                                    OutlinedTextField(
-                                        value = footerNote,
-                                        onValueChange = { footerNote = it },
-                                        label = { Text(if (appIsFa) "متن پایین فاکتور (تشکر / گارانتی)" else "Footer note") },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    Button(
-                                        onClick = {
-                                            viewModel.saveInvoiceSellerProfile(
-                                                sellerName = sellerName,
-                                                phone = sellerPhone,
-                                                address = sellerAddress,
-                                                postalCode = sellerPostalCode,
-                                                taxId = sellerTaxId,
-                                                footerNote = footerNote,
-                                            )
-                                            showSellerEditor = false
-                                            refreshTrigger++
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("save_invoice_seller_button"),
-                                    ) {
-                                        Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(if (appIsFa) "ذخیره و بروزرسانی فاکتور" else "Save & Refresh Invoice")
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Rendered PDF Pages Preview
-                    when {
-                        isGenerating -> {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(340.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    CircularProgressIndicator()
-                                    Text(
-                                        text = if (appIsFa) "در حال ساخت فاکتور PDF..." else "Generating PDF invoice...",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                        generationError != null -> {
-                            Surface(
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = generationError.orEmpty(),
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(14.dp),
+                                    },
+                                    modifier = Modifier.testTag("invoice_toman_chip"),
                                 )
                             }
                         }
-                        else -> {
-                            renderedPages.forEachIndexed { idx, bmp ->
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    if (renderedPages.size > 1) {
+
+                        // Toggle Seller Info Editor
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.Storefront,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
                                         Text(
-                                            text = if (appIsFa) {
-                                                "صفحه ${PersianNumbers.formatDigits((idx + 1).toString(), true)} از ${PersianNumbers.formatDigits(renderedPages.size.toString(), true)}"
+                                            text = if (appIsFa) "مشخصات فروشنده روی فاکتور" else "Seller Details on Invoice",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = { showSellerEditor = !showSellerEditor },
+                                        modifier = Modifier.testTag("toggle_invoice_seller_editor"),
+                                    ) {
+                                        Text(
+                                            if (showSellerEditor) {
+                                                if (appIsFa) "بستن" else "Hide"
                                             } else {
-                                                "Page ${idx + 1} of ${renderedPages.size}"
+                                                if (appIsFa) "ویرایش" else "Edit"
+                                            }
+                                        )
+                                    }
+                                }
+
+                                AnimatedVisibility(visible = showSellerEditor) {
+                                    Column(
+                                        modifier = Modifier.padding(top = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        OutlinedTextField(
+                                            value = sellerName,
+                                            onValueChange = { sellerName = it },
+                                            label = { Text(if (appIsFa) "نام فروشگاه / فروشنده" else "Seller / Store Name") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        OutlinedTextField(
+                                            value = sellerPhone,
+                                            onValueChange = { sellerPhone = it },
+                                            label = { Text(if (appIsFa) "شماره تماس" else "Phone") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        OutlinedTextField(
+                                            value = sellerAddress,
+                                            onValueChange = { sellerAddress = it },
+                                            label = { Text(if (appIsFa) "نشانی فروشگاه" else "Address") },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            OutlinedTextField(
+                                                value = sellerPostalCode,
+                                                onValueChange = { sellerPostalCode = it },
+                                                label = { Text(if (appIsFa) "کد پستی" else "Postal Code") },
+                                                singleLine = true,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            OutlinedTextField(
+                                                value = sellerTaxId,
+                                                onValueChange = { sellerTaxId = it },
+                                                label = { Text(if (appIsFa) "کد اقتصادی / ملی" else "Tax ID") },
+                                                singleLine = true,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                        OutlinedTextField(
+                                            value = footerNote,
+                                            onValueChange = { footerNote = it },
+                                            label = { Text(if (appIsFa) "متن پایین فاکتور (تشکر / گارانتی)" else "Footer note") },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        Button(
+                                            onClick = {
+                                                viewModel.saveInvoiceSellerProfile(
+                                                    sellerName = sellerName,
+                                                    phone = sellerPhone,
+                                                    address = sellerAddress,
+                                                    postalCode = sellerPostalCode,
+                                                    taxId = sellerTaxId,
+                                                    footerNote = footerNote,
+                                                )
+                                                showSellerEditor = false
+                                                refreshTrigger++
                                             },
-                                            style = MaterialTheme.typography.labelSmall,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("save_invoice_seller_button"),
+                                        ) {
+                                            Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(if (appIsFa) "ذخیره و بروزرسانی فاکتور" else "Save & Refresh Invoice")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val previewSection: @Composable () -> Unit = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        when {
+                            isGenerating -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(340.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        CircularProgressIndicator()
+                                        Text(
+                                            text = if (appIsFa) "در حال ساخت فاکتور PDF..." else "Generating PDF invoice...",
+                                            style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
-                                    Image(
-                                        bitmap = bmp.asImageBitmap(),
-                                        contentDescription = if (appIsFa) "پیش‌نمایش صفحه ${idx + 1} فاکتور" else "Invoice page ${idx + 1} preview",
-                                        contentScale = ContentScale.FillWidth,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
-                                            .background(androidx.compose.ui.graphics.Color.White),
+                                }
+                            }
+                            generationError != null -> {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = generationError.orEmpty(),
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.padding(14.dp),
                                     )
                                 }
                             }
+                            else -> {
+                                renderedPages.forEachIndexed { idx, bmp ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        if (renderedPages.size > 1) {
+                                            Text(
+                                                text = if (appIsFa) {
+                                                    "صفحه ${PersianNumbers.formatDigits((idx + 1).toString(), true)} از ${PersianNumbers.formatDigits(renderedPages.size.toString(), true)}"
+                                                } else {
+                                                    "Page ${idx + 1} of ${renderedPages.size}"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Image(
+                                            bitmap = bmp.asImageBitmap(),
+                                            contentDescription = if (appIsFa) "پیش‌نمایش صفحه ${idx + 1} فاکتور" else "Invoice page ${idx + 1} preview",
+                                            contentScale = ContentScale.FillWidth,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+                                                .background(androidx.compose.ui.graphics.Color.White),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Adaptive Body: Side-by-side on tablets, stacked on phones
+                BoxWithConstraints(modifier = Modifier.weight(1f)) {
+                    val isWide = maxWidth >= 700.dp
+                    if (isWide) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .width(340.dp)
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState()),
+                            ) {
+                                controlsSection()
+                            }
+                            VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState()),
+                            ) {
+                                previewSection()
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(14.dp)
+                                .animateContentSize(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            controlsSection()
+                            previewSection()
                         }
                     }
                 }
@@ -452,97 +496,157 @@ fun InvoicePreviewDialog(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 // Bottom Export Actions
-                Column(
+                val file = generatedFile
+                val enabled = file != null && !isGenerating
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val file = generatedFile
-                    val enabled = file != null && !isGenerating
+                    val isWideBar = maxWidth >= 640.dp
+                    if (isWideBar) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = {
+                                    if (file != null) {
+                                        val title = if (appIsFa) "فاکتور سفارش #${order.number}" else "Invoice #${order.number}"
+                                        val ok = ExternalActions.sharePdf(context, file, title)
+                                        if (!ok) {
+                                            viewModel.emitMessage(if (appIsFa) "امکان اشتراک‌گذاری فایل PDF وجود ندارد." else "Unable to share PDF.")
+                                        }
+                                    }
+                                },
+                                enabled = enabled,
+                                modifier = Modifier
+                                    .weight(1.6f)
+                                    .height(48.dp)
+                                    .testTag("share_invoice_pdf_button"),
+                            ) {
+                                Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (appIsFa) "ارسال فاکتور PDF برای مشتری" else "Share Invoice PDF")
+                            }
+                            OutlinedButton(
+                                onClick = { if (file != null) saveLauncher.launch(file.name) },
+                                enabled = enabled,
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("save_invoice_pdf_button"),
+                            ) {
+                                Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (appIsFa) "ذخیره" else "Save")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    if (file != null) {
+                                        val job = if (appIsFa) "فاکتور سفارش #${order.number}" else "Invoice #${order.number}"
+                                        val ok = ExternalActions.printPdf(context, file, job)
+                                        if (!ok) viewModel.emitMessage(if (appIsFa) "سرویس چاپ در دسترس نیست." else "Printing unavailable.")
+                                    }
+                                },
+                                enabled = enabled,
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("print_invoice_pdf_button"),
+                            ) {
+                                Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (appIsFa) "چاپ" else "Print")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    if (file != null) {
+                                        val ok = ExternalActions.openPdf(context, file)
+                                        if (!ok) {
+                                            viewModel.emitMessage(
+                                                if (appIsFa) "برنامه نمایش PDF روی گوشی نصب نیست. می‌توانید فایل را ذخیره یا ارسال کنید."
+                                                else "No PDF viewer installed. Save or share the file instead."
+                                            )
+                                        }
+                                    }
+                                },
+                                enabled = enabled,
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("open_invoice_pdf_button"),
+                            ) {
+                                Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (appIsFa) "باز کردن" else "Open")
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = {
+                                    if (file != null) {
+                                        val title = if (appIsFa) "فاکتور سفارش #${order.number}" else "Invoice #${order.number}"
+                                        val ok = ExternalActions.sharePdf(context, file, title)
+                                        if (!ok) {
+                                            viewModel.emitMessage(if (appIsFa) "امکان اشتراک‌گذاری فایل PDF وجود ندارد." else "Unable to share PDF.")
+                                        }
+                                    }
+                                },
+                                enabled = enabled,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("share_invoice_pdf_button"),
+                            ) {
+                                Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (appIsFa) "ارسال فاکتور PDF برای مشتری" else "Share Invoice PDF with Customer")
+                            }
 
-                    Button(
-                        onClick = {
-                            if (file != null) {
-                                val title = if (appIsFa) "فاکتور سفارش #${order.number}" else "Invoice #${order.number}"
-                                val ok = ExternalActions.sharePdf(context, file, title)
-                                if (!ok) {
-                                    viewModel.emitMessage(if (appIsFa) "امکان اشتراک‌گذاری فایل PDF وجود ندارد." else "Unable to share PDF.")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedButton(
+                                    onClick = { if (file != null) saveLauncher.launch(file.name) },
+                                    enabled = enabled,
+                                    modifier = Modifier.weight(1f).height(48.dp).testTag("save_invoice_pdf_button"),
+                                ) {
+                                    Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (appIsFa) "ذخیره" else "Save")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        if (file != null) {
+                                            val job = if (appIsFa) "فاکتور سفارش #${order.number}" else "Invoice #${order.number}"
+                                            val ok = ExternalActions.printPdf(context, file, job)
+                                            if (!ok) viewModel.emitMessage(if (appIsFa) "سرویس چاپ در دسترس نیست." else "Printing unavailable.")
+                                        }
+                                    },
+                                    enabled = enabled,
+                                    modifier = Modifier.weight(1f).height(48.dp).testTag("print_invoice_pdf_button"),
+                                ) {
+                                    Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (appIsFa) "چاپ" else "Print")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        if (file != null) {
+                                            val ok = ExternalActions.openPdf(context, file)
+                                            if (!ok) {
+                                                viewModel.emitMessage(
+                                                    if (appIsFa) "برنامه نمایش PDF روی گوشی نصب نیست. می‌توانید فایل را ذخیره یا ارسال کنید."
+                                                    else "No PDF viewer installed. Save or share the file instead."
+                                                )
+                                            }
+                                        }
+                                    },
+                                    enabled = enabled,
+                                    modifier = Modifier.weight(1f).height(48.dp).testTag("open_invoice_pdf_button"),
+                                ) {
+                                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (appIsFa) "باز کردن" else "Open")
                                 }
                             }
-                        },
-                        enabled = enabled,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("share_invoice_pdf_button"),
-                    ) {
-                        Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (appIsFa) "ارسال فاکتور PDF برای مشتری" else "Share Invoice PDF with Customer")
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                if (file != null) {
-                                    saveLauncher.launch(file.name)
-                                }
-                            },
-                            enabled = enabled,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("save_invoice_pdf_button"),
-                        ) {
-                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (appIsFa) "ذخیره" else "Save")
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                if (file != null) {
-                                    val job = if (appIsFa) "فاکتور سفارش #${order.number}" else "Invoice #${order.number}"
-                                    val ok = ExternalActions.printPdf(context, file, job)
-                                    if (!ok) {
-                                        viewModel.emitMessage(if (appIsFa) "سرویس چاپ در دسترس نیست." else "Printing unavailable.")
-                                    }
-                                }
-                            },
-                            enabled = enabled,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("print_invoice_pdf_button"),
-                        ) {
-                            Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (appIsFa) "چاپ" else "Print")
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                if (file != null) {
-                                    val ok = ExternalActions.openPdf(context, file)
-                                    if (!ok) {
-                                        viewModel.emitMessage(
-                                            if (appIsFa) "برنامه نمایش PDF روی گوشی نصب نیست. می‌توانید فایل را ذخیره یا ارسال کنید."
-                                            else "No PDF viewer installed. Save or share the file instead."
-                                        )
-                                    }
-                                }
-                            },
-                            enabled = enabled,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("open_invoice_pdf_button"),
-                        ) {
-                            Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (appIsFa) "باز کردن" else "Open")
                         }
                     }
                 }

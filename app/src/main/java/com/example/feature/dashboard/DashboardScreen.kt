@@ -85,18 +85,23 @@ fun DashboardScreen(
         runCatching { ZoneId.of(store?.timezone ?: "UTC") }.getOrDefault(ZoneId.systemDefault())
     }
 
-    PullToRefreshBox(
-        isRefreshing = state.isRefreshing,
-        onRefresh = { viewModel.loadDashboard(refresh = true) },
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isWide = maxWidth >= 700.dp
+
+        PullToRefreshBox(
+            isRefreshing = state.isRefreshing,
+            onRefresh = { viewModel.loadDashboard(refresh = true) },
+            modifier = Modifier.fillMaxSize(),
         ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .widthIn(max = 1180.dp)
+                    .align(Alignment.TopCenter),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
             // Top bar with active store selector
             item {
                 Row(
@@ -307,9 +312,9 @@ fun DashboardScreen(
                     }
                 }
 
-                // Today / Yesterday / Week / Month compact strip
+                // Today / Yesterday / Week / Month adaptive strip (4-col on tablet, 2x2 on phone)
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (isWide) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             MetricCard(
                                 title = if (isFa) "فروش امروز" else "Today",
@@ -325,8 +330,6 @@ fun DashboardScreen(
                                 accentColor = PlumPrimaryLight,
                                 modifier = Modifier.weight(1f),
                             )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             MetricCard(
                                 title = if (isFa) "فروش هفته جاری" else "This Week",
                                 value = money(metrics.weekSales),
@@ -341,6 +344,41 @@ fun DashboardScreen(
                                 accentColor = AmberTertiary,
                                 modifier = Modifier.weight(1f),
                             )
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                MetricCard(
+                                    title = if (isFa) "فروش امروز" else "Today",
+                                    value = money(metrics.todaySales),
+                                    icon = Icons.Outlined.Today,
+                                    accentColor = MintSecondary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                MetricCard(
+                                    title = if (isFa) "فروش دیروز" else "Yesterday",
+                                    value = money(metrics.yesterdaySales),
+                                    icon = Icons.Outlined.History,
+                                    accentColor = PlumPrimaryLight,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                MetricCard(
+                                    title = if (isFa) "فروش هفته جاری" else "This Week",
+                                    value = money(metrics.weekSales),
+                                    icon = Icons.Outlined.DateRange,
+                                    accentColor = StatusProcessing,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                MetricCard(
+                                    title = if (isFa) "فروش ماه جاری" else "This Month",
+                                    value = money(metrics.monthSales),
+                                    icon = Icons.Outlined.CalendarMonth,
+                                    accentColor = AmberTertiary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
                 }
@@ -367,103 +405,200 @@ fun DashboardScreen(
                     }
                 }
 
-                // Sales trend chart
-                if (metrics.salesSeries.isNotEmpty()) {
+                // Charts: side-by-side on tablet, stacked on phone
+                if (isWide && metrics.salesSeries.isNotEmpty()) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            WooCard(modifier = Modifier.weight(1f)) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    SectionHeader(title = strings.salesTrend)
+                                    Spacer(Modifier.height(6.dp))
+                                    WooAreaLineChart(
+                                        points = metrics.salesSeries.map {
+                                            ChartPoint(it.label, it.netSales.toFloat())
+                                        },
+                                        lineColor = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                            WooCard(modifier = Modifier.weight(1f)) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    SectionHeader(
+                                        title = if (isFa) "وضعیت سفارش‌ها" else "Order Statuses",
+                                        actionText = strings.navOrders,
+                                        onActionClick = onNavigateOrders,
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    val segments = if (metrics.statusCounts.isNotEmpty()) {
+                                        metrics.statusCounts.entries
+                                            .filter { it.value > 0 }
+                                            .sortedByDescending { it.value }
+                                            .map { (slug, count) ->
+                                                val (label, color) = orderStatusStyle(slug, isFa, statusLabels[slug])
+                                                DonutSegment(label, count.toFloat(), color)
+                                            }
+                                    } else {
+                                        listOf(
+                                            DonutSegment(if (isFa) "در انتظار پرداخت" else "Pending", metrics.pendingCount.toFloat(), StatusPending),
+                                            DonutSegment(if (isFa) "در حال انجام" else "Processing", metrics.processingCount.toFloat(), StatusProcessing),
+                                            DonutSegment(if (isFa) "تکمیل‌شده" else "Completed", metrics.completedCount.toFloat(), StatusCompleted),
+                                            DonutSegment(if (isFa) "لغوشده" else "Cancelled", metrics.cancelledCount.toFloat(), StatusCancelled),
+                                            DonutSegment(if (isFa) "مستردشده" else "Refunded", metrics.refundedCount.toFloat(), StatusRefunded),
+                                        )
+                                    }
+                                    if (segments.all { it.value == 0f }) {
+                                        Text(
+                                            text = if (isFa) "در این بازه زمانی سفارشی ثبت نشده است." else "No orders in this date range.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    } else {
+                                        WooDonutChart(segments = segments)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    if (metrics.salesSeries.isNotEmpty()) {
+                        item {
+                            WooCard {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    SectionHeader(title = strings.salesTrend)
+                                    Spacer(Modifier.height(6.dp))
+                                    WooAreaLineChart(
+                                        points = metrics.salesSeries.map {
+                                            ChartPoint(it.label, it.netSales.toFloat())
+                                        },
+                                        lineColor = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Order status donut breakdown
                     item {
                         WooCard {
                             Column(modifier = Modifier.padding(16.dp)) {
-                                SectionHeader(title = strings.salesTrend)
-                                Spacer(Modifier.height(6.dp))
-                                WooAreaLineChart(
-                                    points = metrics.salesSeries.map {
-                                        ChartPoint(it.label, it.netSales.toFloat())
-                                    },
-                                    lineColor = MaterialTheme.colorScheme.primary,
+                                SectionHeader(
+                                    title = if (isFa) "وضعیت سفارش‌ها" else "Order Statuses",
+                                    actionText = strings.navOrders,
+                                    onActionClick = onNavigateOrders,
                                 )
+                                Spacer(Modifier.height(10.dp))
+                                val segments = if (metrics.statusCounts.isNotEmpty()) {
+                                    metrics.statusCounts.entries
+                                        .filter { it.value > 0 }
+                                        .sortedByDescending { it.value }
+                                        .map { (slug, count) ->
+                                            val (label, color) = orderStatusStyle(slug, isFa, statusLabels[slug])
+                                            DonutSegment(label, count.toFloat(), color)
+                                        }
+                                } else {
+                                    listOf(
+                                        DonutSegment(if (isFa) "در انتظار پرداخت" else "Pending", metrics.pendingCount.toFloat(), StatusPending),
+                                        DonutSegment(if (isFa) "در حال انجام" else "Processing", metrics.processingCount.toFloat(), StatusProcessing),
+                                        DonutSegment(if (isFa) "تکمیل‌شده" else "Completed", metrics.completedCount.toFloat(), StatusCompleted),
+                                        DonutSegment(if (isFa) "لغوشده" else "Cancelled", metrics.cancelledCount.toFloat(), StatusCancelled),
+                                        DonutSegment(if (isFa) "مستردشده" else "Refunded", metrics.refundedCount.toFloat(), StatusRefunded),
+                                    )
+                                }
+                                if (segments.all { it.value == 0f }) {
+                                    Text(
+                                        text = if (isFa) "در این بازه زمانی سفارشی ثبت نشده است." else "No orders in this date range.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                } else {
+                                    WooDonutChart(segments = segments)
+                                }
                             }
                         }
                     }
                 }
 
-                // Order status donut breakdown
-                item {
-                    WooCard {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            SectionHeader(
-                                title = if (isFa) "وضعیت سفارش‌ها" else "Order Statuses",
-                                actionText = strings.navOrders,
-                                onActionClick = onNavigateOrders,
+                // Store catalog & customers KPIs (4-col on tablet, 2x2 on phone)
+                if (isWide) {
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            MetricCard(
+                                title = strings.productsCount,
+                                value = num(metrics.productsCount),
+                                icon = Icons.Outlined.Inventory2,
+                                accentColor = PlumPrimary,
+                                modifier = Modifier.weight(1f),
                             )
-                            Spacer(Modifier.height(10.dp))
-                            val segments = if (metrics.statusCounts.isNotEmpty()) {
-                                metrics.statusCounts.entries
-                                    .filter { it.value > 0 }
-                                    .sortedByDescending { it.value }
-                                    .map { (slug, count) ->
-                                        val (label, color) = orderStatusStyle(slug, isFa, statusLabels[slug])
-                                        DonutSegment(label, count.toFloat(), color)
-                                    }
-                            } else {
-                                listOf(
-                                    DonutSegment(if (isFa) "در انتظار پرداخت" else "Pending", metrics.pendingCount.toFloat(), StatusPending),
-                                    DonutSegment(if (isFa) "در حال انجام" else "Processing", metrics.processingCount.toFloat(), StatusProcessing),
-                                    DonutSegment(if (isFa) "تکمیل‌شده" else "Completed", metrics.completedCount.toFloat(), StatusCompleted),
-                                    DonutSegment(if (isFa) "لغوشده" else "Cancelled", metrics.cancelledCount.toFloat(), StatusCancelled),
-                                    DonutSegment(if (isFa) "مستردشده" else "Refunded", metrics.refundedCount.toFloat(), StatusRefunded),
-                                )
-                            }
-                            if (segments.all { it.value == 0f }) {
-                                Text(
-                                    text = if (isFa) "در این بازه زمانی سفارشی ثبت نشده است." else "No orders in this date range.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            } else {
-                                WooDonutChart(segments = segments)
-                            }
+                            MetricCard(
+                                title = strings.customersCount,
+                                value = num(metrics.customersCount),
+                                icon = Icons.Outlined.People,
+                                accentColor = MintSecondary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            MetricCard(
+                                title = strings.outOfStock,
+                                value = num(metrics.outOfStockCount),
+                                icon = Icons.Outlined.RemoveShoppingCart,
+                                accentColor = CrimsonError,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onNavigateInventory() },
+                            )
+                            MetricCard(
+                                title = strings.lowStock,
+                                value = num(metrics.lowStockCount),
+                                icon = Icons.Outlined.WarningAmber,
+                                accentColor = AmberTertiary,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onNavigateInventory() },
+                            )
                         }
                     }
-                }
-
-                // Store catalog & customers KPIs
-                item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MetricCard(
-                            title = strings.productsCount,
-                            value = num(metrics.productsCount),
-                            icon = Icons.Outlined.Inventory2,
-                            accentColor = PlumPrimary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        MetricCard(
-                            title = strings.customersCount,
-                            value = num(metrics.customersCount),
-                            icon = Icons.Outlined.People,
-                            accentColor = MintSecondary,
-                            modifier = Modifier.weight(1f),
-                        )
+                } else {
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            MetricCard(
+                                title = strings.productsCount,
+                                value = num(metrics.productsCount),
+                                icon = Icons.Outlined.Inventory2,
+                                accentColor = PlumPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            MetricCard(
+                                title = strings.customersCount,
+                                value = num(metrics.customersCount),
+                                icon = Icons.Outlined.People,
+                                accentColor = MintSecondary,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
-                }
-                item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MetricCard(
-                            title = strings.outOfStock,
-                            value = num(metrics.outOfStockCount),
-                            icon = Icons.Outlined.RemoveShoppingCart,
-                            accentColor = CrimsonError,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { onNavigateInventory() },
-                        )
-                        MetricCard(
-                            title = strings.lowStock,
-                            value = num(metrics.lowStockCount),
-                            icon = Icons.Outlined.WarningAmber,
-                            accentColor = AmberTertiary,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { onNavigateInventory() },
-                        )
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            MetricCard(
+                                title = strings.outOfStock,
+                                value = num(metrics.outOfStockCount),
+                                icon = Icons.Outlined.RemoveShoppingCart,
+                                accentColor = CrimsonError,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onNavigateInventory() },
+                            )
+                            MetricCard(
+                                title = strings.lowStock,
+                                value = num(metrics.lowStockCount),
+                                icon = Icons.Outlined.WarningAmber,
+                                accentColor = AmberTertiary,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onNavigateInventory() },
+                            )
+                        }
                     }
                 }
 
@@ -546,6 +681,32 @@ fun DashboardScreen(
                             subtitle = if (isFa) "سفارش‌های جدید فروشگاه شما در اینجا نمایش داده می‌شوند." else "New orders will appear here once placed.",
                         )
                     }
+                } else if (isWide) {
+                    val orderRows = metrics.latestOrders.chunked(2)
+                    items(orderRows.size) { rowIdx ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            orderRows[rowIdx].forEach { order ->
+                                Box(modifier = Modifier.weight(1f)) {
+                                    OrderSummaryMiniRow(
+                                        order = order,
+                                        isFa = isFa,
+                                        customStatusLabel = statusLabels[OrderStatusHelper.normalizeSlug(order.status)],
+                                        formattedTotal = money(order.total),
+                                        formattedDate = JalaliCalendar.formatDateTime(
+                                            order.dateCreated, zoneId, settings.calendarType, settings.language,
+                                        ),
+                                        onClick = { onOpenOrder(order.id) },
+                                    )
+                                }
+                            }
+                            if (orderRows[rowIdx].size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
                 } else {
                     items(metrics.latestOrders, key = { it.id }) { order ->
                         OrderSummaryMiniRow(
@@ -562,6 +723,7 @@ fun DashboardScreen(
                 }
             }
         }
+    }
     }
 }
 

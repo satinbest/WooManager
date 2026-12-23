@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.4 (2026-12-23)
+- Added full **tablet and wide-screen responsive layouts** across all screens: canonical **List-Detail split pane** on Customers (`MEDIUM` 2-column grid, `EXPANDED` live side-by-side profile & order history), 2–3 column grids on Products, 2-column grid on Orders, 2-column split on Order Detail, 4-column KPI strips and side-by-side charts on Dashboard & Reports, side-by-side controls and PDF preview in `InvoicePreviewDialog`, and centered comfortable max widths on Settings, Invoice Builder, Stores, Inventory, Coupons, Categories, Reviews, and About.
+- Fixed **Customers screen showing `0 تومان`** for total spent by introducing `CustomerSpendEnricher`, which derives accurate net spend and order counts from cached/snapshot orders matching customer ID, email, or normalized Iranian phone number (`+98`/`0098`/`09xx` & Persian digits), excluding cancelled/failed/trash orders and subtracting refunds, plus a Guest Buyers summary.
+- **Optimized networking & server load**: shared OkHttp `ConnectionPool` and dispatcher with cached Retrofit API clients per store, single-snapshot startup hydration (Dashboard snapshot hydrates Orders & Products lists with zero duplicate requests), parallel `async` Dashboard calls, TTL freshness caching + in-flight request deduplication, instant in-memory Dashboard date-range recomputation, lazy loading for Customers & Categories, and longer search debounce (`550ms`).
+- Updated About screen to read the app version dynamically from `BuildConfig.VERSION_NAME`.
+- Bumped `versionCode = 5` / `versionName = "1.0.4"`.
+
 ## 1.0.3 (2026-12-23)
 - Added **Iranian province/city/country localization (`IranLocationFormatter`)** translating all 31 WooCommerce Iranian province codes (e.g. `ISF` → `اصفهان`, `THR` → `تهران`, `FRS` → `فارس`, `RKH` → `خراسان رضوی`), English city names, and `IR` → `ایران` across Order Details, Customer profiles, and PDF invoices (with automatic duplicate state/city suppression).
 - Added dedicated **Invoice Builder Settings screen (`مدیریت و تنظیمات فاکتور ساز`)** accessible from Settings, supporting seller identity details, default PDF language (`مطابق برنامه` / `فارسی` / `English`), default Rial/Toman display, custom FA/EN invoice titles, footer note, section visibility toggles (QR code, SKU, status badge, payment/shipping, customer note), and a live **Sample Invoice Preview**.

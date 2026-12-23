@@ -9,6 +9,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -87,60 +88,106 @@ fun ReportsScreen(
         },
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
-        LazyColumn(
+        BoxWithConstraints(
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(DateRangeFilter.entries.filter { it != DateRangeFilter.CUSTOM }) { range ->
-                        FilterChip(
-                            selected = dash.selectedRange == range,
-                            onClick = { viewModel.setDashboardRange(range) },
-                            label = { Text(if (isFa) range.labelFa else range.labelEn) },
-                        )
-                    }
-                }
-            }
-
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MetricCard(strings.grossSales, money(m.grossSales), Icons.Outlined.Payments, PlumPrimary, Modifier.weight(1f))
-                    MetricCard(strings.netSales, money(m.netSales), Icons.Outlined.TrendingUp, MintSecondary, Modifier.weight(1f))
-                }
-            }
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MetricCard(strings.discount, money(m.discountTotal), Icons.Outlined.LocalOffer, AmberTertiary, Modifier.weight(1f))
-                    MetricCard(strings.refunds, money(m.refundsTotal), Icons.Outlined.CurrencyExchange, CrimsonError, Modifier.weight(1f))
-                }
-            }
-
-            if (m.salesSeries.isNotEmpty()) {
+            val isWide = maxWidth >= 700.dp
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 1140.dp)
+                    .align(Alignment.TopCenter),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 item {
-                    WooCard {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            SectionHeader(title = if (isFa) "نمودار ستونی فروش دوره" else "Period Sales Bar Chart")
-                            WooBarChart(
-                                points = m.salesSeries.map { ChartPoint(it.label, it.grossSales.toFloat()) },
-                                barColor = MaterialTheme.colorScheme.secondary,
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(DateRangeFilter.entries.filter { it != DateRangeFilter.CUSTOM }) { range ->
+                            FilterChip(
+                                selected = dash.selectedRange == range,
+                                onClick = { viewModel.setDashboardRange(range) },
+                                label = { Text(if (isFa) range.labelFa else range.labelEn) },
                             )
                         }
                     }
                 }
-                item {
-                    WooCard {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            SectionHeader(title = if (isFa) "روند فروش خالص" else "Net Sales Trend")
-                            WooAreaLineChart(
-                                points = m.salesSeries.map { ChartPoint(it.label, it.netSales.toFloat()) },
-                                lineColor = MaterialTheme.colorScheme.primary,
-                            )
+
+                if (isWide) {
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            MetricCard(strings.grossSales, money(m.grossSales), Icons.Outlined.Payments, PlumPrimary, Modifier.weight(1f))
+                            MetricCard(strings.netSales, money(m.netSales), Icons.Outlined.TrendingUp, MintSecondary, Modifier.weight(1f))
+                            MetricCard(strings.discount, money(m.discountTotal), Icons.Outlined.LocalOffer, AmberTertiary, Modifier.weight(1f))
+                            MetricCard(strings.refunds, money(m.refundsTotal), Icons.Outlined.CurrencyExchange, CrimsonError, Modifier.weight(1f))
+                        }
+                    }
+                } else {
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            MetricCard(strings.grossSales, money(m.grossSales), Icons.Outlined.Payments, PlumPrimary, Modifier.weight(1f))
+                            MetricCard(strings.netSales, money(m.netSales), Icons.Outlined.TrendingUp, MintSecondary, Modifier.weight(1f))
+                        }
+                    }
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            MetricCard(strings.discount, money(m.discountTotal), Icons.Outlined.LocalOffer, AmberTertiary, Modifier.weight(1f))
+                            MetricCard(strings.refunds, money(m.refundsTotal), Icons.Outlined.CurrencyExchange, CrimsonError, Modifier.weight(1f))
                         }
                     }
                 }
-            }
+
+                if (m.salesSeries.isNotEmpty()) {
+                    if (isWide) {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                WooCard(modifier = Modifier.weight(1f)) {
+                                    Column(modifier = Modifier.padding(16.dp)) {
+                                        SectionHeader(title = if (isFa) "نمودار ستونی فروش دوره" else "Period Sales Bar Chart")
+                                        WooBarChart(
+                                            points = m.salesSeries.map { ChartPoint(it.label, it.grossSales.toFloat()) },
+                                            barColor = MaterialTheme.colorScheme.secondary,
+                                        )
+                                    }
+                                }
+                                WooCard(modifier = Modifier.weight(1f)) {
+                                    Column(modifier = Modifier.padding(16.dp)) {
+                                        SectionHeader(title = if (isFa) "روند فروش خالص" else "Net Sales Trend")
+                                        WooAreaLineChart(
+                                            points = m.salesSeries.map { ChartPoint(it.label, it.netSales.toFloat()) },
+                                            lineColor = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        item {
+                            WooCard {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    SectionHeader(title = if (isFa) "نمودار ستونی فروش دوره" else "Period Sales Bar Chart")
+                                    WooBarChart(
+                                        points = m.salesSeries.map { ChartPoint(it.label, it.grossSales.toFloat()) },
+                                        barColor = MaterialTheme.colorScheme.secondary,
+                                    )
+                                }
+                            }
+                        }
+                        item {
+                            WooCard {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    SectionHeader(title = if (isFa) "روند فروش خالص" else "Net Sales Trend")
+                                    WooAreaLineChart(
+                                        points = m.salesSeries.map { ChartPoint(it.label, it.netSales.toFloat()) },
+                                        lineColor = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
             item {
                 WooCard {
@@ -200,6 +247,7 @@ fun ReportsScreen(
                     Text(if (isFa) "دریافت و اشتراک‌گذاری خروجی CSV" else "Export & Share CSV Report")
                 }
             }
+        }
         }
     }
 }

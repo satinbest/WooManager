@@ -472,6 +472,136 @@ class WooManagerUnitTests {
         assertEquals("", data.shippingMethod)
         assertEquals("خیابان آزادی، تهران، ایران", data.billingAddress)
     }
+
+    @Test
+    fun customerSpendEnricher_derivesSpendByIdEmailAndIranianPhone_andSubtractsRefunds() {
+        val customers = listOf(
+            com.example.domain.model.Customer(
+                id = 10,
+                email = "Sara@Example.com",
+                firstName = "سارا",
+                lastName = "رضایی",
+                username = "sara",
+                billing = Address(phone = "۰۹۱۲۳۴۵۶۷۸۹"),
+                shipping = Address(),
+                ordersCount = 0,
+                totalSpent = BigDecimal.ZERO,
+                dateCreated = "2026-12-01T00:00:00",
+            ),
+            com.example.domain.model.Customer(
+                id = 20,
+                email = "ali@example.com",
+                firstName = "علی",
+                lastName = "کریمی",
+                username = "ali",
+                billing = Address(),
+                shipping = Address(),
+                ordersCount = 5,
+                totalSpent = BigDecimal("9000000"),
+                dateCreated = "2026-12-01T00:00:00",
+            ),
+        )
+        val orders = listOf(
+            // Match by customerId, subtract partial refund
+            Order(
+                id = 1, number = "1", status = "completed", currency = "IRR",
+                dateCreated = "2026-12-10T10:00:00", dateModified = "",
+                total = BigDecimal("500000"), subtotal = BigDecimal("500000"),
+                discountTotal = BigDecimal.ZERO, shippingTotal = BigDecimal.ZERO, totalTax = BigDecimal.ZERO,
+                customerId = 10, billing = Address(), shipping = Address(),
+                paymentMethod = "", paymentMethodTitle = "", shippingMethodTitle = "", customerNote = "",
+                lineItems = emptyList(), refunds = emptyList(), totalRefunded = BigDecimal("100000"),
+            ),
+            // Match by normalized email (lowercase)
+            Order(
+                id = 2, number = "2", status = "processing", currency = "IRR",
+                dateCreated = "2026-12-11T10:00:00", dateModified = "",
+                total = BigDecimal("300000"), subtotal = BigDecimal("300000"),
+                discountTotal = BigDecimal.ZERO, shippingTotal = BigDecimal.ZERO, totalTax = BigDecimal.ZERO,
+                customerId = 0, billing = Address(email = "sara@example.com"), shipping = Address(),
+                paymentMethod = "", paymentMethodTitle = "", shippingMethodTitle = "", customerNote = "",
+                lineItems = emptyList(), refunds = emptyList(), totalRefunded = BigDecimal.ZERO,
+            ),
+            // Match by normalized +98 Iranian phone
+            Order(
+                id = 3, number = "3", status = "completed", currency = "IRR",
+                dateCreated = "2026-12-12T10:00:00", dateModified = "",
+                total = BigDecimal("200000"), subtotal = BigDecimal("200000"),
+                discountTotal = BigDecimal.ZERO, shippingTotal = BigDecimal.ZERO, totalTax = BigDecimal.ZERO,
+                customerId = 0, billing = Address(phone = "+989123456789"), shipping = Address(),
+                paymentMethod = "", paymentMethodTitle = "", shippingMethodTitle = "", customerNote = "",
+                lineItems = emptyList(), refunds = emptyList(), totalRefunded = BigDecimal.ZERO,
+            ),
+            // Cancelled order must be excluded
+            Order(
+                id = 4, number = "4", status = "cancelled", currency = "IRR",
+                dateCreated = "2026-12-13T10:00:00", dateModified = "",
+                total = BigDecimal("888888"), subtotal = BigDecimal("888888"),
+                discountTotal = BigDecimal.ZERO, shippingTotal = BigDecimal.ZERO, totalTax = BigDecimal.ZERO,
+                customerId = 10, billing = Address(), shipping = Address(),
+                paymentMethod = "", paymentMethodTitle = "", shippingMethodTitle = "", customerNote = "",
+                lineItems = emptyList(), refunds = emptyList(), totalRefunded = BigDecimal.ZERO,
+            ),
+            // Smaller order for customer 20 must NOT downgrade higher WooCommerce totalSpent/ordersCount
+            Order(
+                id = 5, number = "5", status = "completed", currency = "IRR",
+                dateCreated = "2026-12-14T10:00:00", dateModified = "",
+                total = BigDecimal("100000"), subtotal = BigDecimal("100000"),
+                discountTotal = BigDecimal.ZERO, shippingTotal = BigDecimal.ZERO, totalTax = BigDecimal.ZERO,
+                customerId = 20, billing = Address(), shipping = Address(),
+                paymentMethod = "", paymentMethodTitle = "", shippingMethodTitle = "", customerNote = "",
+                lineItems = emptyList(), refunds = emptyList(), totalRefunded = BigDecimal.ZERO,
+            ),
+        )
+
+        val enriched = com.example.domain.usecase.CustomerSpendEnricher.enrichCustomers(customers, orders)
+        val sara = enriched.first { it.id == 10L }
+        assertEquals(3, sara.ordersCount)
+        assertEquals(BigDecimal("900000"), sara.totalSpent)
+
+        val ali = enriched.first { it.id == 20L }
+        assertEquals(5, ali.ordersCount)
+        assertEquals(BigDecimal("9000000"), ali.totalSpent)
+    }
+
+    @Test
+    fun customerSpendEnricher_summarizesGuestBuyersGroupedByPhone() {
+        val guestOrders = listOf(
+            Order(
+                id = 11, number = "101", status = "completed", currency = "IRR",
+                dateCreated = "2026-12-10T10:00:00", dateModified = "",
+                total = BigDecimal("400000"), subtotal = BigDecimal("400000"),
+                discountTotal = BigDecimal.ZERO, shippingTotal = BigDecimal.ZERO, totalTax = BigDecimal.ZERO,
+                customerId = 0, billing = Address(firstName = "مریم", lastName = "نوری", phone = "09131112233"), shipping = Address(),
+                paymentMethod = "", paymentMethodTitle = "", shippingMethodTitle = "", customerNote = "",
+                lineItems = emptyList(), refunds = emptyList(), totalRefunded = BigDecimal.ZERO,
+            ),
+            Order(
+                id = 12, number = "102", status = "processing", currency = "IRR",
+                dateCreated = "2026-12-15T10:00:00", dateModified = "",
+                total = BigDecimal("600000"), subtotal = BigDecimal("600000"),
+                discountTotal = BigDecimal.ZERO, shippingTotal = BigDecimal.ZERO, totalTax = BigDecimal.ZERO,
+                customerId = 0, billing = Address(firstName = "مریم", lastName = "نوری", phone = "+989131112233"), shipping = Address(),
+                paymentMethod = "", paymentMethodTitle = "", shippingMethodTitle = "", customerNote = "",
+                lineItems = emptyList(), refunds = emptyList(), totalRefunded = BigDecimal("50000"),
+            ),
+            Order(
+                id = 13, number = "103", status = "failed", currency = "IRR",
+                dateCreated = "2026-12-16T10:00:00", dateModified = "",
+                total = BigDecimal("999000"), subtotal = BigDecimal("999000"),
+                discountTotal = BigDecimal.ZERO, shippingTotal = BigDecimal.ZERO, totalTax = BigDecimal.ZERO,
+                customerId = 0, billing = Address(phone = "09131112233"), shipping = Address(),
+                paymentMethod = "", paymentMethodTitle = "", shippingMethodTitle = "", customerNote = "",
+                lineItems = emptyList(), refunds = emptyList(), totalRefunded = BigDecimal.ZERO,
+            ),
+        )
+
+        val summaries = com.example.domain.usecase.CustomerSpendEnricher.summarizeGuestBuyers(guestOrders)
+        assertEquals(1, summaries.size)
+        assertEquals(2, summaries.first().ordersCount)
+        assertEquals(BigDecimal("950000"), summaries.first().totalSpent)
+        assertEquals(12L, summaries.first().latestOrder.id)
+    }
 }
 
 

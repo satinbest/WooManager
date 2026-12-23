@@ -151,12 +151,18 @@ fun InventoryScreen(
         },
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp),
+                .padding(padding),
+            contentAlignment = Alignment.TopCenter,
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 960.dp)
+                    .padding(horizontal = 16.dp),
+            ) {
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = skuSearch,
@@ -230,6 +236,7 @@ fun InventoryScreen(
                     }
                 }
             }
+        }
         }
     }
 

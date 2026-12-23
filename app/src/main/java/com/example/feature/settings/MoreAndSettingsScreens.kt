@@ -55,11 +55,12 @@ fun MoreMenuScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val isFa = settings.language == AppLanguage.FA
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().widthIn(max = 780.dp),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
         item {
             Text(
                 text = strings.navMore,
@@ -142,6 +143,7 @@ fun MoreMenuScreen(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -195,11 +197,12 @@ fun CategoriesScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
             }
         },
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().widthIn(max = 780.dp),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
             if (categories.isEmpty()) {
                 item {
                     EmptyStateView(
@@ -240,6 +243,7 @@ fun CategoriesScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
                     }
                 }
             }
+        }
         }
     }
 
@@ -292,7 +296,8 @@ fun ReviewsScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
             )
         },
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
+        Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+            Column(modifier = Modifier.fillMaxSize().widthIn(max = 780.dp).padding(horizontal = 16.dp)) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(listOf("any" to strings.all, "approved" to (if (isFa) "تأییدشده" else "Approved"), "hold" to (if (isFa) "در انتظار" else "Hold"))) { (key, label) ->
                     FilterChip(selected = state.statusFilter == key, onClick = { viewModel.loadReviews(key) }, label = { Text(label) })
@@ -350,6 +355,7 @@ fun ReviewsScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
                 }
             }
         }
+        }
     }
 }
 
@@ -384,11 +390,12 @@ fun ManageStoresScreen(
             )
         },
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().widthIn(max = 780.dp),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
             items(stores, key = { it.id }) { st ->
                 val isActive = st.id == activeStore?.id
                 WooCard(onClick = { viewModel.selectActiveStore(st.id) }) {
@@ -434,6 +441,7 @@ fun ManageStoresScreen(
                     Text(if (isFa) "خروج کامل و پاک‌سازی اطلاعات اتصال" else "Sign Out & Clear All Credentials")
                 }
             }
+        }
         }
     }
 
@@ -491,11 +499,12 @@ fun SettingsScreen(
             )
         },
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().widthIn(max = 780.dp),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
             item {
                 WooCard {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -836,6 +845,7 @@ fun SettingsScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -859,15 +869,16 @@ fun AboutAndSystemScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
             )
         },
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item {
-                WooCard {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("WooManager v1.0.2", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().widthIn(max = 780.dp),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item {
+                    WooCard {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("WooManager v${com.example.BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(
                             if (isFa) "اپلیکیشن بومی اندروید برای مدیریت مستقیم فروشگاه‌های ووکامرسی بدون سرور واسط، بدون تبلیغات و بدون ردیابی."
                             else "Native Android WooCommerce store manager — direct REST API v3, zero proxy servers, zero ads or telemetry.",
@@ -908,6 +919,7 @@ fun AboutAndSystemScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
                     }
                 }
             }
+        }
         }
     }
 }

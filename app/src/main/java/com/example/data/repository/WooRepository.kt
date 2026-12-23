@@ -17,12 +17,16 @@ import com.example.data.remote.dto.OrderDto
 import com.example.data.remote.dto.ProductDto
 import com.example.domain.model.*
 import com.example.domain.usecase.AnalyticsCalculator
+import com.example.domain.usecase.CustomerSpendEnricher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.time.ZoneId
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Single repository coordinating real WooCommerce REST API v3 calls with multi-store isolated Room cache.
@@ -36,6 +40,50 @@ class WooRepository(
     private val orderAdapter = WooNetworkFactory.moshi.adapter(OrderDto::class.java)
     private val productAdapter = WooNetworkFactory.moshi.adapter(ProductDto::class.java)
     private val customerAdapter = WooNetworkFactory.moshi.adapter(CustomerDto::class.java)
+
+    private data class StoreSnapshot(
+        val orders: List<Order>,
+        val products: List<Product>,
+        val productsCount: Int,
+        val customersCount: Int,
+        val lowStockThreshold: Int,
+        val fetchedAtMs: Long,
+    )
+
+    private val snapshots = ConcurrentHashMap<String, StoreSnapshot>()
+
+    fun latestSnapshotOrders(storeId: String): List<Order> = snapshots[storeId]?.orders.orEmpty()
+    fun latestSnapshotProducts(storeId: String): List<Product> = snapshots[storeId]?.products.orEmpty()
+
+    fun recomputeDashboardFromSnapshot(
+        store: StoreConnection,
+        filter: DateRangeFilter,
+        calendarType: CalendarType,
+        language: AppLanguage,
+        lowStockThreshold: Int,
+        customStart: java.time.LocalDate? = null,
+        customEnd: java.time.LocalDate? = null,
+    ): DashboardMetrics? {
+        val snap = snapshots[store.id] ?: return null
+        val zoneId = runCatching { ZoneId.of(store.timezone) }.getOrDefault(ZoneId.systemDefault())
+        return AnalyticsCalculator.computeDashboard(
+            orders = snap.orders,
+            productsCount = snap.productsCount,
+            outOfStockCount = snap.products.count { it.stockStatus == "outofstock" },
+            lowStockCount = snap.products.count {
+                it.manageStock && it.stockQuantity != null && it.stockQuantity in 1..lowStockThreshold
+            },
+            customersCount = snap.customersCount,
+            filter = filter,
+            zoneId = zoneId,
+            calendarType = calendarType,
+            language = language,
+            customStart = customStart,
+            customEnd = customEnd,
+            fromCache = false,
+            lastUpdatedAt = snap.fetchedAtMs,
+        )
+    }
 
     private fun apiFor(store: StoreConnection): WooCommerceApi = WooNetworkFactory.createWooApi(store)
 
@@ -167,8 +215,15 @@ class WooRepository(
         }
 
         val api = apiFor(store)
-        // Fetch up to 100 recent orders for exact metrics without overloading the store
-        val ordersRes = safeGetCall { api.getOrders(page = 1, perPage = 100, status = "any") }
+        // Run independent lightweight requests in parallel for faster dashboard load
+        val (ordersRes, productsTotalsRes, customersTotalsRes, productsRes) = coroutineScope {
+            val ordersDef = async { safeGetCall { api.getOrders(page = 1, perPage = 100, status = "any") } }
+            val prodTotalsDef = async { safeGetCall(maxRetries = 0) { api.getProductTotals() } }
+            val custTotalsDef = async { safeGetCall(maxRetries = 0) { api.getCustomerTotals() } }
+            val prodDef = async { safeGetCall(maxRetries = 0) { api.getProducts(page = 1, perPage = 50) } }
+            Quad(ordersDef.await(), prodTotalsDef.await(), custTotalsDef.await(), prodDef.await())
+        }
+
         if (ordersRes is AppResult.Error) {
             val cachedOrders = getCachedOrders(store.id)
             if (cachedOrders.isNotEmpty()) {
@@ -200,10 +255,6 @@ class WooRepository(
         cacheOrders(store.id, orderDtos)
         val orders = orderDtos.map { it.toDomain() }
 
-        val productsTotalsRes = safeGetCall(maxRetries = 0) { api.getProductTotals() }
-        val customersTotalsRes = safeGetCall(maxRetries = 0) { api.getCustomerTotals() }
-        val productsRes = safeGetCall(maxRetries = 0) { api.getProducts(page = 1, perPage = 50) }
-
         val productsList = if (productsRes is AppResult.Success) {
             cacheProducts(store.id, productsRes.data)
             productsRes.data.map { it.toDomain() }
@@ -226,6 +277,14 @@ class WooRepository(
         }
 
         val now = System.currentTimeMillis()
+        snapshots[store.id] = StoreSnapshot(
+            orders = orders,
+            products = productsList,
+            productsCount = productsCount,
+            customersCount = customersCount,
+            lowStockThreshold = lowStockThreshold,
+            fetchedAtMs = now,
+        )
         credentialStore.updateLastSync(store.id, now)
 
         AppResult.Success(
@@ -246,6 +305,8 @@ class WooRepository(
             )
         )
     }
+
+    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
     // ---------------- Order Statuses (including Custom Plugin Statuses) ----------------
     suspend fun getOrderStatuses(store: StoreConnection, isFa: Boolean): AppResult<List<OrderStatusOption>> =
@@ -702,17 +763,26 @@ class WooRepository(
         perPage: Int = 20,
         search: String? = null,
     ): AppResult<List<Customer>> = withContext(Dispatchers.IO) {
+        val knownOrders = (snapshots[store.id]?.orders.orEmpty() + getCachedOrders(store.id)).distinctBy { it.id }
         if (!networkMonitor.isOnlineNow()) {
             val cached = getCachedCustomers(store.id)
                 .filter { search.isNullOrBlank() || it.fullName.contains(search, true) || it.email.contains(search, true) }
-            return@withContext AppResult.Success(cached, totalItems = cached.size, totalPages = 1)
+            val enriched = CustomerSpendEnricher.enrichCustomers(cached, knownOrders)
+            return@withContext AppResult.Success(enriched, totalItems = enriched.size, totalPages = 1)
         }
         when (val res = safeGetCall { apiFor(store).getCustomers(page = page, perPage = perPage, search = search?.takeIf { it.isNotBlank() }) }) {
             is AppResult.Success -> {
                 if (page == 1 && search.isNullOrBlank()) cacheCustomers(store.id, res.data)
-                AppResult.Success(res.data.map { it.toDomain() }, res.totalItems, res.totalPages)
+                val enriched = CustomerSpendEnricher.enrichCustomers(res.data.map { it.toDomain() }, knownOrders)
+                AppResult.Success(enriched, res.totalItems, res.totalPages)
             }
-            is AppResult.Error -> res
+            is AppResult.Error -> {
+                val cached = getCachedCustomers(store.id)
+                if (cached.isNotEmpty() && page == 1 && search.isNullOrBlank()) {
+                    val enriched = CustomerSpendEnricher.enrichCustomers(cached, knownOrders)
+                    AppResult.Success(enriched, totalItems = enriched.size, totalPages = 1)
+                } else res
+            }
         }
     }
 
@@ -784,6 +854,8 @@ class WooRepository(
 
     // ---------------- Cache Helpers ----------------
     suspend fun clearStoreCache(storeId: String) = withContext(Dispatchers.IO) {
+        snapshots.remove(storeId)
+        WooNetworkFactory.clearApiCache()
         cacheDao.clearOrders(storeId)
         cacheDao.clearProducts(storeId)
         cacheDao.clearCustomers(storeId)

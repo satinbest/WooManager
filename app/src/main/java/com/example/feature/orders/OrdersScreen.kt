@@ -91,11 +91,15 @@ fun OrdersScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 // Header & Search
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .widthIn(max = 1200.dp)
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -199,117 +203,76 @@ fun OrdersScreen(
                         )
                     }
                     else -> {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 92.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            items(state.items, key = { it.id }) { order ->
-                                WooCard(
-                                    onClick = { onOpenOrder(order.id) },
-                                    modifier = Modifier.testTag("order_card_${order.id}"),
-                                ) {
-                                    Column(modifier = Modifier.padding(14.dp)) {
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val columns = if (maxWidth >= 660.dp) 2 else 1
+                            val orderRows = remember(state.items, columns) {
+                                state.items.chunked(columns)
+                            }
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .widthIn(max = 1200.dp)
+                                    .align(Alignment.TopCenter),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 92.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                items(orderRows.size) { rowIndex ->
+                                    val rowItems = orderRows[rowIndex]
+                                    if (columns == 1) {
+                                        val order = rowItems.first()
+                                        OrderListCard(
+                                            order = order,
+                                            currency = currency,
+                                            isFa = isFa,
+                                            convertIrrToToman = settings.convertIrrToToman,
+                                            language = settings.language,
+                                            calendarType = settings.calendarType,
+                                            zoneId = zoneId,
+                                            customStatusLabel = statusLabels[OrderStatusHelper.normalizeSlug(order.status)],
+                                            onOpenOrder = { onOpenOrder(order.id) },
+                                            onOpenInvoice = { invoiceTargetOrder = order },
+                                        )
+                                    } else {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            ) {
-                                                Text(
-                                                    text = "#${PersianNumbers.formatDigits(order.number, isFa)}",
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    fontWeight = FontWeight.Bold,
-                                                )
-                                                OrderStatusBadge(
-                                                    status = order.status,
-                                                    isFa = isFa,
-                                                    customLabel = statusLabels[OrderStatusHelper.normalizeSlug(order.status)],
-                                                )
-                                                if (order.isGuest) {
-                                                    Surface(
-                                                        color = MaterialTheme.colorScheme.surfaceVariant,
-                                                        shape = RoundedCornerShape(6.dp),
-                                                    ) {
-                                                        Text(
-                                                            text = if (isFa) "مهمان" else "Guest",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                                        )
-                                                    }
+                                            rowItems.forEach { order ->
+                                                Box(modifier = Modifier.weight(1f)) {
+                                                    OrderListCard(
+                                                        order = order,
+                                                        currency = currency,
+                                                        isFa = isFa,
+                                                        convertIrrToToman = settings.convertIrrToToman,
+                                                        language = settings.language,
+                                                        calendarType = settings.calendarType,
+                                                        zoneId = zoneId,
+                                                        customStatusLabel = statusLabels[OrderStatusHelper.normalizeSlug(order.status)],
+                                                        onOpenOrder = { onOpenOrder(order.id) },
+                                                        onOpenInvoice = { invoiceTargetOrder = order },
+                                                    )
                                                 }
                                             }
-                                            Text(
-                                                text = CurrencyFormatter.format(
-                                                    order.total,
-                                                    order.currency.ifBlank { currency },
-                                                    settings.convertIrrToToman,
-                                                    settings.language,
-                                                ),
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.primary,
-                                            )
-                                        }
-                                        Spacer(Modifier.height(6.dp))
-                                        Text(
-                                            text = order.customerDisplayName,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Spacer(Modifier.height(4.dp))
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = JalaliCalendar.formatDateTime(
-                                                        order.dateCreated, zoneId, settings.calendarType, settings.language,
-                                                    ),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                                Text(
-                                                    text = if (isFa) "${PersianNumbers.formatDigits(order.lineItems.sumOf { it.quantity }.toString(), true)} قلم کالا"
-                                                    else "${order.lineItems.sumOf { it.quantity }} items",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                            IconButton(
-                                                onClick = { invoiceTargetOrder = order },
-                                                modifier = Modifier.testTag("order_card_invoice_${order.id}"),
-                                            ) {
-                                                Icon(
-                                                    Icons.Outlined.ReceiptLong,
-                                                    contentDescription = if (isFa) "صدور فاکتور PDF" else "Invoice PDF",
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(22.dp),
-                                                )
+                                            if (rowItems.size < columns) {
+                                                Spacer(modifier = Modifier.weight(1f))
                                             }
                                         }
                                     }
                                 }
-                            }
-                            if (state.page < state.totalPages) {
-                                item {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 8.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (state.isLoadingMore) {
-                                            CircularProgressIndicator(modifier = Modifier.size(28.dp))
-                                        } else {
-                                            OutlinedButton(onClick = { viewModel.loadOrders(page = state.page + 1) }) {
-                                                Text(if (isFa) "بارگذاری سفارش‌های بیشتر" else "Load More")
+                                if (state.page < state.totalPages) {
+                                    item {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 8.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (state.isLoadingMore) {
+                                                CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                                            } else {
+                                                OutlinedButton(onClick = { viewModel.loadOrders(page = state.page + 1) }) {
+                                                    Text(if (isFa) "بارگذاری سفارش‌های بیشتر" else "Load More")
+                                                }
                                             }
                                         }
                                     }
@@ -363,6 +326,113 @@ fun OrdersScreen(
             viewModel = viewModel,
             onDismiss = { invoiceTargetOrder = null },
         )
+    }
+}
+
+@Composable
+private fun OrderListCard(
+    order: Order,
+    currency: String,
+    isFa: Boolean,
+    convertIrrToToman: Boolean,
+    language: AppLanguage,
+    calendarType: com.example.core.localization.CalendarType,
+    zoneId: ZoneId,
+    customStatusLabel: String?,
+    onOpenOrder: () -> Unit,
+    onOpenInvoice: () -> Unit,
+) {
+    WooCard(
+        onClick = onOpenOrder,
+        modifier = Modifier.testTag("order_card_${order.id}"),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = "#${PersianNumbers.formatDigits(order.number, isFa)}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    OrderStatusBadge(
+                        status = order.status,
+                        isFa = isFa,
+                        customLabel = customStatusLabel,
+                    )
+                    if (order.isGuest) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(6.dp),
+                        ) {
+                            Text(
+                                text = if (isFa) "مهمان" else "Guest",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = CurrencyFormatter.format(
+                        order.total,
+                        order.currency.ifBlank { currency },
+                        convertIrrToToman,
+                        language,
+                    ),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = order.customerDisplayName,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = JalaliCalendar.formatDateTime(
+                            order.dateCreated, zoneId, calendarType, language,
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = if (isFa) "${PersianNumbers.formatDigits(order.lineItems.sumOf { it.quantity }.toString(), true)} قلم کالا"
+                        else "${order.lineItems.sumOf { it.quantity }} items",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(
+                    onClick = onOpenInvoice,
+                    modifier = Modifier.testTag("order_card_invoice_${order.id}"),
+                ) {
+                    Icon(
+                        Icons.Outlined.ReceiptLong,
+                        contentDescription = if (isFa) "صدور فاکتور PDF" else "Invoice PDF",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -535,251 +605,74 @@ fun OrderDetailScreen(
         fun money(v: java.math.BigDecimal) =
             CurrencyFormatter.format(v, currency, settings.convertIrrToToman, settings.language)
 
-        LazyColumn(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Status & Quick actions
-            item {
-                WooCard {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val isWide = maxWidth >= 820.dp
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 1140.dp)
+                    .align(Alignment.TopCenter),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (isWide) {
+                    item {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.Top,
                         ) {
-                            OrderStatusBadge(
-                                status = o.status,
-                                isFa = isFa,
-                                customLabel = statusLabels[OrderStatusHelper.normalizeSlug(o.status)],
-                            )
-                            Text(
-                                text = JalaliCalendar.formatDateTime(o.dateCreated, zoneId, settings.calendarType, settings.language),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Text(
-                            text = if (isFa) "تغییر وضعیت سفارش" else "Change Status",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(orderStatuses, key = { it.slug }) { opt ->
-                                val label = orderStatusStyle(opt.slug, isFa, opt.label).first
-                                val isSelected = OrderStatusHelper.normalizeSlug(o.status) == opt.slug
-                                FilterChip(
-                                    selected = isSelected,
-                                    enabled = isOnline && store?.canWrite != false,
-                                    onClick = {
-                                        if (!isSelected) {
-                                            viewModel.updateOrderStatus(o.id, opt.slug) { updated ->
-                                                if (updated != null) order = updated
-                                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                OrderDetailStatusCard(
+                                    o = o,
+                                    isFa = isFa,
+                                    isOnline = isOnline,
+                                    canWrite = store?.canWrite != false,
+                                    orderStatuses = orderStatuses,
+                                    statusLabels = statusLabels,
+                                    zoneId = zoneId,
+                                    calendarType = settings.calendarType,
+                                    language = settings.language,
+                                    onChangeStatus = { slug ->
+                                        viewModel.updateOrderStatus(o.id, slug) { updated ->
+                                            if (updated != null) order = updated
                                         }
                                     },
-                                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                                    onOpenInvoice = { showInvoiceDialog = true },
+                                    onOpenRefund = { showRefundDialog = true },
                                 )
+                                OrderDetailCustomerCard(o = o, isFa = isFa)
                             }
-                        }
-                        Button(
-                            onClick = { showInvoiceDialog = true },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("open_invoice_dialog_button"),
-                        ) {
-                            Icon(Icons.Outlined.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (isFa) "صدور و ارسال فاکتور PDF مشتری" else "Generate Customer PDF Invoice")
-                        }
-                        if (isOnline && store?.canWrite != false) {
-                            OutlinedButton(
-                                onClick = { showRefundDialog = true },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("open_refund_dialog_button"),
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Icon(Icons.Outlined.CurrencyExchange, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (isFa) "ثبت بازپرداخت (کامل یا جزئی)" else "Register Refund")
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Customer info & Contact Actions
-            item {
-                WooCard {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SectionHeader(title = if (isFa) "اطلاعات مشتری" else "Customer Information")
-                        Text(o.customerDisplayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        if (o.billing.phone.isNotBlank()) Text(o.billing.phone, style = MaterialTheme.typography.bodyMedium)
-                        if (o.billing.email.isNotBlank()) Text(o.billing.email, style = MaterialTheme.typography.bodyMedium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (o.billing.phone.isNotBlank()) {
-                                FilledTonalButton(onClick = { ExternalActions.dialPhone(context, o.billing.phone) }) {
-                                    Icon(Icons.Outlined.Call, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (isFa) "تماس" else "Call")
-                                }
-                                FilledTonalButton(onClick = {
-                                    ExternalActions.sendSms(context, o.billing.phone, "${if (isFa) "سفارش" else "Order"} #${o.number}")
-                                }) {
-                                    Icon(Icons.Outlined.Sms, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (isFa) "پیامک" else "SMS")
-                                }
-                            }
-                            if (o.billing.email.isNotBlank()) {
-                                FilledTonalButton(onClick = {
-                                    ExternalActions.sendEmail(context, o.billing.email, "Order #${o.number}")
-                                }) {
-                                    Icon(Icons.Outlined.Email, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (isFa) "ایمیل" else "Email")
-                                }
-                            }
-                        }
-                        val billingLocalized = o.billing.formatLocalized(isFa)
-                        if (billingLocalized.isNotBlank()) {
-                            HorizontalDivider()
-                            Text(if (isFa) "آدرس صورتحساب" else "Billing Address", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(billingLocalized, style = MaterialTheme.typography.bodySmall)
-                        }
-                        val shippingLocalized = o.shipping.formatLocalized(isFa)
-                        if (shippingLocalized.isNotBlank()) {
-                            Text(if (isFa) "آدرس ارسال" else "Shipping Address", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(shippingLocalized, style = MaterialTheme.typography.bodySmall)
-                        }
-                        if (o.paymentMethodTitle.isNotBlank()) {
-                            Text("${if (isFa) "روش پرداخت:" else "Payment:"} ${o.paymentMethodTitle}", style = MaterialTheme.typography.bodySmall)
-                        }
-                        if (o.shippingMethodTitle.isNotBlank()) {
-                            Text("${if (isFa) "روش ارسال:" else "Shipping:"} ${o.shippingMethodTitle}", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-            }
-
-            // Line items
-            item {
-                WooCard {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SectionHeader(title = if (isFa) "اقلام سفارش" else "Line Items")
-                        o.lineItems.forEachIndexed { idx, line ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                AsyncImage(
-                                    model = line.imageUrl,
-                                    contentDescription = line.name,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                                    contentScale = ContentScale.Crop,
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(line.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                    Text(
-                                        text = "${if (isFa) "تعداد" else "Qty"}: ${PersianNumbers.formatDigits(line.quantity.toString(), isFa)}" +
-                                            if (line.sku.isNotBlank()) " • SKU: ${line.sku}" else "",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Text(money(line.total), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                            }
-                            if (idx < o.lineItems.lastIndex) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        }
-                    }
-                }
-            }
-
-            // Financial summary
-            item {
-                WooCard {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SectionHeader(title = if (isFa) "خلاصه مالی" else "Order Totals")
-                        OrderMoneyRow(strings.tax, money(o.totalTax))
-                        OrderMoneyRow(strings.shipping, money(o.shippingTotal))
-                        OrderMoneyRow(strings.discount, money(o.discountTotal))
-                        if (o.totalRefunded > java.math.BigDecimal.ZERO) {
-                            OrderMoneyRow(strings.refunds, "-${money(o.totalRefunded)}", CrimsonError)
-                        }
-                        HorizontalDivider()
-                        OrderMoneyRow(
-                            label = if (isFa) "مبلغ نهایی" else "Grand Total",
-                            value = money(o.total),
-                            valueColor = MaterialTheme.colorScheme.primary,
-                            bold = true,
-                        )
-                    }
-                }
-            }
-
-            // Order notes
-            item {
-                WooCard {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SectionHeader(title = if (isFa) "یادداشت‌های سفارش" else "Order Notes")
-                        if (o.customerNote.isNotBlank()) {
-                            Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(10.dp)) {
-                                Text(
-                                    text = "${if (isFa) "یادداشت خریدار:" else "Customer note:"} ${o.customerNote}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.padding(10.dp),
-                                )
-                            }
-                        }
-                        notes.forEach { n ->
-                            Surface(
-                                color = if (n.customerNote) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                                else MaterialTheme.colorScheme.surfaceVariant,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp)) {
-                                    Text(n.note, style = MaterialTheme.typography.bodySmall)
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = "${if (n.customerNote) (if (isFa) "قابل مشاهده برای مشتری" else "Customer note") else (if (isFa) "یادداشت خصوصی" else "Private note")} • ${JalaliCalendar.formatDateTime(n.dateCreated, zoneId, settings.calendarType, settings.language)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                        if (isOnline && store?.canWrite != false) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(checked = isCustomerNote, onCheckedChange = { isCustomerNote = it })
-                                Text(
-                                    if (isFa) "ارسال برای مشتری (نمایش عمومی)" else "Visible to customer",
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                OutlinedTextField(
-                                    value = noteText,
-                                    onValueChange = { noteText = it },
-                                    placeholder = { Text(if (isFa) "متن یادداشت..." else "Write a note...") },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                IconButton(
-                                    onClick = {
-                                        val active = store ?: return@IconButton
+                                OrderDetailLineItemsCard(o = o, isFa = isFa, money = ::money)
+                                OrderDetailTotalsCard(o = o, isFa = isFa, strings = strings, money = ::money)
+                                OrderDetailNotesCard(
+                                    o = o,
+                                    notes = notes,
+                                    isFa = isFa,
+                                    isOnline = isOnline,
+                                    canWrite = store?.canWrite != false,
+                                    zoneId = zoneId,
+                                    calendarType = settings.calendarType,
+                                    language = settings.language,
+                                    noteText = noteText,
+                                    onNoteTextChange = { noteText = it },
+                                    isCustomerNote = isCustomerNote,
+                                    onCustomerNoteChange = { isCustomerNote = it },
+                                    onSendNote = {
+                                        val active = store ?: return@OrderDetailNotesCard
                                         val trimmed = noteText.trim()
-                                        if (trimmed.isEmpty()) return@IconButton
+                                        if (trimmed.isEmpty()) return@OrderDetailNotesCard
                                         scope.launch {
                                             when (val res = viewModel.container.repository.addOrderNote(active, o.id, trimmed, isCustomerNote)) {
                                                 is AppResult.Success -> {
@@ -791,12 +684,64 @@ fun OrderDetailScreen(
                                             }
                                         }
                                     },
-                                    modifier = Modifier.testTag("send_order_note_button"),
-                                ) {
-                                    Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                }
+                                )
                             }
                         }
+                    }
+                } else {
+                    item {
+                        OrderDetailStatusCard(
+                            o = o,
+                            isFa = isFa,
+                            isOnline = isOnline,
+                            canWrite = store?.canWrite != false,
+                            orderStatuses = orderStatuses,
+                            statusLabels = statusLabels,
+                            zoneId = zoneId,
+                            calendarType = settings.calendarType,
+                            language = settings.language,
+                            onChangeStatus = { slug ->
+                                viewModel.updateOrderStatus(o.id, slug) { updated ->
+                                    if (updated != null) order = updated
+                                }
+                            },
+                            onOpenInvoice = { showInvoiceDialog = true },
+                            onOpenRefund = { showRefundDialog = true },
+                        )
+                    }
+                    item { OrderDetailCustomerCard(o = o, isFa = isFa) }
+                    item { OrderDetailLineItemsCard(o = o, isFa = isFa, money = ::money) }
+                    item { OrderDetailTotalsCard(o = o, isFa = isFa, strings = strings, money = ::money) }
+                    item {
+                        OrderDetailNotesCard(
+                            o = o,
+                            notes = notes,
+                            isFa = isFa,
+                            isOnline = isOnline,
+                            canWrite = store?.canWrite != false,
+                            zoneId = zoneId,
+                            calendarType = settings.calendarType,
+                            language = settings.language,
+                            noteText = noteText,
+                            onNoteTextChange = { noteText = it },
+                            isCustomerNote = isCustomerNote,
+                            onCustomerNoteChange = { isCustomerNote = it },
+                            onSendNote = {
+                                val active = store ?: return@OrderDetailNotesCard
+                                val trimmed = noteText.trim()
+                                if (trimmed.isEmpty()) return@OrderDetailNotesCard
+                                scope.launch {
+                                    when (val res = viewModel.container.repository.addOrderNote(active, o.id, trimmed, isCustomerNote)) {
+                                        is AppResult.Success -> {
+                                            notes = listOf(res.data) + notes
+                                            noteText = ""
+                                            viewModel.emitMessage(if (isFa) "یادداشت ثبت شد." else "Note added.")
+                                        }
+                                        is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
+                                    }
+                                }
+                            },
+                        )
                     }
                 }
             }
@@ -848,6 +793,282 @@ fun OrderDetailScreen(
             viewModel = viewModel,
             onDismiss = { showInvoiceDialog = false },
         )
+    }
+}
+
+@Composable
+private fun OrderDetailStatusCard(
+    o: Order,
+    isFa: Boolean,
+    isOnline: Boolean,
+    canWrite: Boolean,
+    orderStatuses: List<com.example.domain.model.OrderStatusOption>,
+    statusLabels: Map<String, String>,
+    zoneId: ZoneId,
+    calendarType: com.example.core.localization.CalendarType,
+    language: AppLanguage,
+    onChangeStatus: (String) -> Unit,
+    onOpenInvoice: () -> Unit,
+    onOpenRefund: () -> Unit,
+) {
+    WooCard {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OrderStatusBadge(
+                    status = o.status,
+                    isFa = isFa,
+                    customLabel = statusLabels[OrderStatusHelper.normalizeSlug(o.status)],
+                )
+                Text(
+                    text = JalaliCalendar.formatDateTime(o.dateCreated, zoneId, calendarType, language),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = if (isFa) "تغییر وضعیت سفارش" else "Change Status",
+                style = MaterialTheme.typography.labelLarge,
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(orderStatuses, key = { it.slug }) { opt ->
+                    val label = orderStatusStyle(opt.slug, isFa, opt.label).first
+                    val isSelected = OrderStatusHelper.normalizeSlug(o.status) == opt.slug
+                    FilterChip(
+                        selected = isSelected,
+                        enabled = isOnline && canWrite,
+                        onClick = { if (!isSelected) onChangeStatus(opt.slug) },
+                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                    )
+                }
+            }
+            Button(
+                onClick = onOpenInvoice,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("open_invoice_dialog_button"),
+            ) {
+                Icon(Icons.Outlined.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(if (isFa) "صدور و ارسال فاکتور PDF مشتری" else "Generate Customer PDF Invoice")
+            }
+            if (isOnline && canWrite) {
+                OutlinedButton(
+                    onClick = onOpenRefund,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("open_refund_dialog_button"),
+                ) {
+                    Icon(Icons.Outlined.CurrencyExchange, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isFa) "ثبت بازپرداخت (کامل یا جزئی)" else "Register Refund")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OrderDetailCustomerCard(o: Order, isFa: Boolean) {
+    val context = LocalContext.current
+    WooCard {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionHeader(title = if (isFa) "اطلاعات مشتری" else "Customer Information")
+            Text(o.customerDisplayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            if (o.billing.phone.isNotBlank()) Text(o.billing.phone, style = MaterialTheme.typography.bodyMedium)
+            if (o.billing.email.isNotBlank()) Text(o.billing.email, style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (o.billing.phone.isNotBlank()) {
+                    FilledTonalButton(onClick = { ExternalActions.dialPhone(context, o.billing.phone) }) {
+                        Icon(Icons.Outlined.Call, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isFa) "تماس" else "Call")
+                    }
+                    FilledTonalButton(onClick = {
+                        ExternalActions.sendSms(context, o.billing.phone, "${if (isFa) "سفارش" else "Order"} #${o.number}")
+                    }) {
+                        Icon(Icons.Outlined.Sms, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isFa) "پیامک" else "SMS")
+                    }
+                }
+                if (o.billing.email.isNotBlank()) {
+                    FilledTonalButton(onClick = {
+                        ExternalActions.sendEmail(context, o.billing.email, "Order #${o.number}")
+                    }) {
+                        Icon(Icons.Outlined.Email, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isFa) "ایمیل" else "Email")
+                    }
+                }
+            }
+            val billingLocalized = o.billing.formatLocalized(isFa)
+            if (billingLocalized.isNotBlank()) {
+                HorizontalDivider()
+                Text(if (isFa) "آدرس صورتحساب" else "Billing Address", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(billingLocalized, style = MaterialTheme.typography.bodySmall)
+            }
+            val shippingLocalized = o.shipping.formatLocalized(isFa)
+            if (shippingLocalized.isNotBlank()) {
+                Text(if (isFa) "آدرس ارسال" else "Shipping Address", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(shippingLocalized, style = MaterialTheme.typography.bodySmall)
+            }
+            if (o.paymentMethodTitle.isNotBlank()) {
+                Text("${if (isFa) "روش پرداخت:" else "Payment:"} ${o.paymentMethodTitle}", style = MaterialTheme.typography.bodySmall)
+            }
+            if (o.shippingMethodTitle.isNotBlank()) {
+                Text("${if (isFa) "روش ارسال:" else "Shipping:"} ${o.shippingMethodTitle}", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun OrderDetailLineItemsCard(
+    o: Order,
+    isFa: Boolean,
+    money: (java.math.BigDecimal) -> String,
+) {
+    WooCard {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionHeader(title = if (isFa) "اقلام سفارش" else "Line Items")
+            o.lineItems.forEachIndexed { idx, line ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    AsyncImage(
+                        model = line.imageUrl,
+                        contentDescription = line.name,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentScale = ContentScale.Crop,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(line.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text(
+                            text = "${if (isFa) "تعداد" else "Qty"}: ${PersianNumbers.formatDigits(line.quantity.toString(), isFa)}" +
+                                if (line.sku.isNotBlank()) " • SKU: ${line.sku}" else "",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(money(line.total), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                }
+                if (idx < o.lineItems.lastIndex) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun OrderDetailTotalsCard(
+    o: Order,
+    isFa: Boolean,
+    strings: com.example.core.localization.AppStrings,
+    money: (java.math.BigDecimal) -> String,
+) {
+    WooCard {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SectionHeader(title = if (isFa) "خلاصه مالی" else "Order Totals")
+            OrderMoneyRow(strings.tax, money(o.totalTax))
+            OrderMoneyRow(strings.shipping, money(o.shippingTotal))
+            OrderMoneyRow(strings.discount, money(o.discountTotal))
+            if (o.totalRefunded > java.math.BigDecimal.ZERO) {
+                OrderMoneyRow(strings.refunds, "-${money(o.totalRefunded)}", CrimsonError)
+            }
+            HorizontalDivider()
+            OrderMoneyRow(
+                label = if (isFa) "مبلغ نهایی" else "Grand Total",
+                value = money(o.total),
+                valueColor = MaterialTheme.colorScheme.primary,
+                bold = true,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OrderDetailNotesCard(
+    o: Order,
+    notes: List<OrderNote>,
+    isFa: Boolean,
+    isOnline: Boolean,
+    canWrite: Boolean,
+    zoneId: ZoneId,
+    calendarType: com.example.core.localization.CalendarType,
+    language: AppLanguage,
+    noteText: String,
+    onNoteTextChange: (String) -> Unit,
+    isCustomerNote: Boolean,
+    onCustomerNoteChange: (Boolean) -> Unit,
+    onSendNote: () -> Unit,
+) {
+    WooCard {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionHeader(title = if (isFa) "یادداشت‌های سفارش" else "Order Notes")
+            if (o.customerNote.isNotBlank()) {
+                Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(10.dp)) {
+                    Text(
+                        text = "${if (isFa) "یادداشت خریدار:" else "Customer note:"} ${o.customerNote}",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            }
+            notes.forEach { n ->
+                Surface(
+                    color = if (n.customerNote) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                    else MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(n.note, style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "${if (n.customerNote) (if (isFa) "قابل مشاهده برای مشتری" else "Customer note") else (if (isFa) "یادداشت خصوصی" else "Private note")} • ${JalaliCalendar.formatDateTime(n.dateCreated, zoneId, calendarType, language)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            if (isOnline && canWrite) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = isCustomerNote, onCheckedChange = onCustomerNoteChange)
+                    Text(
+                        if (isFa) "ارسال برای مشتری (نمایش عمومی)" else "Visible to customer",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = noteText,
+                        onValueChange = onNoteTextChange,
+                        placeholder = { Text(if (isFa) "متن یادداشت..." else "Write a note...") },
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = onSendNote,
+                        modifier = Modifier.testTag("send_order_note_button"),
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -11,7 +11,9 @@ import com.squareup.moshi.JsonEncodingException
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.delay
+import okhttp3.ConnectionPool
 import okhttp3.Credentials
+import okhttp3.Dispatcher
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import retrofit2.Response
@@ -21,11 +23,13 @@ import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 
 /**
  * Builds hardened OkHttp + Retrofit clients for direct WooCommerce REST API v3 communication.
+ * - Shared ConnectionPool & Dispatcher + cached per-store Retrofit clients to reuse Keep-Alive/HTTP2 connections.
  * - Mandatory HTTPS (allow cleartext only when explicitly running MockWebServer unit tests).
  * - HTTP Basic Auth attached via header (never query params / URL).
  * - Redirects disabled from leaking Authorization header to different hosts/schemes.
@@ -35,6 +39,20 @@ object WooNetworkFactory {
     val moshi: Moshi = Moshi.Builder()
         .addLast(KotlinJsonAdapterFactory())
         .build()
+
+    private val sharedConnectionPool = ConnectionPool(8, 3, TimeUnit.MINUTES)
+    private val sharedDispatcher = Dispatcher().apply {
+        maxRequests = 16
+        maxRequestsPerHost = 4 // Gentle on WooCommerce shared WordPress hosting
+    }
+
+    private val wooApiCache = ConcurrentHashMap<String, WooCommerceApi>()
+    private val wpMediaApiCache = ConcurrentHashMap<String, WordPressMediaApi>()
+
+    fun clearApiCache() {
+        wooApiCache.clear()
+        wpMediaApiCache.clear()
+    }
 
     fun createOkHttpClient(
         originBaseUrl: String,
@@ -80,6 +98,8 @@ object WooNetworkFactory {
         }
 
         return OkHttpClient.Builder()
+            .connectionPool(sharedConnectionPool)
+            .dispatcher(sharedDispatcher)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .writeTimeout(25, TimeUnit.SECONDS)
@@ -92,18 +112,21 @@ object WooNetworkFactory {
 
     fun createWooApi(connection: StoreConnection): WooCommerceApi {
         val normalized = connection.baseUrl.trimEnd('/') + "/"
-        val apiBase = "${normalized}wp-json/wc/v3/"
-        val client = createOkHttpClient(
-            originBaseUrl = normalized,
-            username = connection.consumerKey,
-            password = connection.consumerSecret,
-        )
-        return Retrofit.Builder()
-            .baseUrl(apiBase)
-            .client(client)
-            .addConverterFactory(MoshiConverterFactory.create(moshi))
-            .build()
-            .create(WooCommerceApi::class.java)
+        val cacheKey = "${connection.id}|$normalized|${connection.consumerKey.hashCode()}|${connection.consumerSecret.hashCode()}"
+        return wooApiCache.getOrPut(cacheKey) {
+            val apiBase = "${normalized}wp-json/wc/v3/"
+            val client = createOkHttpClient(
+                originBaseUrl = normalized,
+                username = connection.consumerKey,
+                password = connection.consumerSecret,
+            )
+            Retrofit.Builder()
+                .baseUrl(apiBase)
+                .client(client)
+                .addConverterFactory(MoshiConverterFactory.create(moshi))
+                .build()
+                .create(WooCommerceApi::class.java)
+        }
     }
 
     fun createWooApiForTesting(baseUrl: String, consumerKey: String, consumerSecret: String): WooCommerceApi {
@@ -127,30 +150,33 @@ object WooNetworkFactory {
 
     fun createWpMediaApi(connection: StoreConnection): WordPressMediaApi {
         val normalized = connection.baseUrl.trimEnd('/') + "/"
-        val wpBase = "${normalized}wp-json/wp/v2/"
-        val client = createOkHttpClient(
-            originBaseUrl = normalized,
-            username = connection.wpUsername,
-            password = connection.wpAppPassword,
-        )
-        return Retrofit.Builder()
-            .baseUrl(wpBase)
-            .client(client)
-            .addConverterFactory(MoshiConverterFactory.create(moshi))
-            .build()
-            .create(WordPressMediaApi::class.java)
+        val cacheKey = "${connection.id}|$normalized|${connection.wpUsername.hashCode()}|${connection.wpAppPassword.hashCode()}"
+        return wpMediaApiCache.getOrPut(cacheKey) {
+            val wpBase = "${normalized}wp-json/wp/v2/"
+            val client = createOkHttpClient(
+                originBaseUrl = normalized,
+                username = connection.wpUsername,
+                password = connection.wpAppPassword,
+            )
+            Retrofit.Builder()
+                .baseUrl(wpBase)
+                .client(client)
+                .addConverterFactory(MoshiConverterFactory.create(moshi))
+                .build()
+                .create(WordPressMediaApi::class.java)
+        }
     }
 }
 
 suspend fun <T> safeGetCall(
-    maxRetries: Int = 2,
+    maxRetries: Int = 1,
     block: suspend () -> Response<T>,
 ): AppResult<T> {
     var attempt = 0
     while (true) {
         val result = executeApiCall(block)
         if (result is AppResult.Error && result.error.isRetryable && attempt < maxRetries) {
-            delay(500L * (1L shl attempt))
+            delay(650L * (1L shl attempt))
             attempt++
             continue
         }

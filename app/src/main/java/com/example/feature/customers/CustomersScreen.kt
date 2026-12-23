@@ -1,6 +1,7 @@
 package com.example.feature.customers
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,12 +30,17 @@ import com.example.core.common.CurrencyFormatter
 import com.example.core.common.ExternalActions
 import com.example.core.designsystem.*
 import com.example.core.localization.AppLanguage
+import com.example.core.localization.JalaliCalendar
 import com.example.core.localization.LocalAppStrings
 import com.example.core.localization.PersianNumbers
 import com.example.domain.model.Customer
+import com.example.domain.model.Order
+import com.example.domain.model.OrderStatusHelper
+import com.example.domain.usecase.CustomerSpendEnricher
 import com.example.ui.WooAppViewModel
 import com.example.ui.theme.CrimsonError
 import kotlinx.coroutines.launch
+import java.time.ZoneId
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -48,15 +54,42 @@ fun CustomersScreen(
     val store by viewModel.activeStore.collectAsStateWithLifecycle()
     val state by viewModel.customersState.collectAsStateWithLifecycle()
     val ordersState by viewModel.ordersState.collectAsStateWithLifecycle()
+    val orderStatuses by viewModel.orderStatuses.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isFa = settings.language == AppLanguage.FA
     val currency = store?.currencyCode ?: "IRR"
     val scope = rememberCoroutineScope()
+    val zoneId = remember(store?.timezone) {
+        runCatching { ZoneId.of(store?.timezone ?: "UTC") }.getOrDefault(ZoneId.systemDefault())
+    }
+    val statusLabels = remember(orderStatuses) {
+        orderStatuses.associate { OrderStatusHelper.normalizeSlug(it.slug) to it.label }
+    }
+
+    // Lazy load customers only when this screen is actually opened (respects TTL cache)
+    LaunchedEffect(store?.id) {
+        viewModel.ensureCustomersLoaded()
+    }
 
     var editingCustomer by remember { mutableStateOf<Customer?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     var selectedCustomer by remember { mutableStateOf<Customer?>(null) }
     var customerToDelete by remember { mutableStateOf<Customer?>(null) }
+
+    val enrichedCustomers = remember(state.items, ordersState.items) {
+        CustomerSpendEnricher.enrichCustomers(state.items, ordersState.items)
+    }
+    val guestBuyers = remember(ordersState.items) {
+        CustomerSpendEnricher.summarizeGuestBuyers(ordersState.items)
+    }
+
+    // Keep selectedCustomer synced with enriched list updates
+    LaunchedEffect(enrichedCustomers) {
+        val current = selectedCustomer ?: return@LaunchedEffect
+        enrichedCustomers.firstOrNull { it.id == current.id }?.let { updated ->
+            selectedCustomer = updated
+        }
+    }
 
     Scaffold(
         floatingActionButton = {
@@ -71,133 +104,260 @@ fun CustomersScreen(
         },
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
-        PullToRefreshBox(
-            isRefreshing = state.isRefreshing,
-            onRefresh = { viewModel.loadCustomers(page = 1, refresh = true) },
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = strings.navCustomers,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    OutlinedTextField(
-                        value = state.searchQuery,
-                        onValueChange = { viewModel.updateCustomerSearch(it) },
-                        placeholder = { Text(if (isFa) "جستجو نام یا ایمیل مشتری..." else "Search customer name or email...") },
-                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().testTag("customers_search_input"),
-                    )
-                    if (!isOnline) OfflineBanner(lastSyncLabel = null)
-                }
+            val widthMode = widthModeFor(maxWidth)
+            val isExpanded = widthMode == WindowWidthMode.EXPANDED
+            val isMedium = widthMode == WindowWidthMode.MEDIUM
 
-                when {
-                    state.isLoading -> {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            repeat(5) { SkeletonBox(heightDp = 82) }
-                        }
-                    }
-                    state.error != null && state.items.isEmpty() -> {
-                        val err = state.error!!
-                        ErrorStateView(
-                            title = if (isFa) "خطا در دریافت مشتریان" else "Failed to load customers",
-                            message = err.message(settings.language),
-                            hint = err.hint(settings.language),
-                            onRetry = { viewModel.loadCustomers(page = 1, refresh = true) },
-                        )
-                    }
-                    state.items.isEmpty() -> {
-                        EmptyStateView(
-                            title = if (isFa) "مشتری‌ای یافت نشد" else "No customers found",
-                            subtitle = if (isFa) "مشتریان ثبت‌نام‌شده فروشگاه در اینجا نمایش داده می‌شوند." else "Registered customers will appear here.",
-                        )
-                    }
-                    else -> {
-                        val guestOrders = remember(ordersState.items) {
-                            ordersState.items.filter { it.isGuest }
-                        }
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 92.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+            PullToRefreshBox(
+                isRefreshing = state.isRefreshing,
+                onRefresh = { viewModel.loadCustomers(page = 1, refresh = true) },
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Header & Search
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = if (isExpanded) 1200.dp else 800.dp)
+                            .align(Alignment.CenterHorizontally)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            items(state.items, key = { it.id }) { customer ->
-                                WooCard(onClick = { selectedCustomer = customer }) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(46.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primaryContainer),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                text = customer.fullName.take(1).uppercase(),
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            Text(
+                                text = strings.navCustomers,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            if (state.totalItems > 0) {
+                                Text(
+                                    text = PersianNumbers.formatDigits(state.totalItems.toString(), isFa),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = state.searchQuery,
+                            onValueChange = { viewModel.updateCustomerSearch(it) },
+                            placeholder = { Text(if (isFa) "جستجو نام یا ایمیل مشتری..." else "Search customer name or email...") },
+                            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                            trailingIcon = {
+                                if (state.searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { viewModel.updateCustomerSearch("") }) {
+                                        Icon(Icons.Outlined.Close, contentDescription = null)
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("customers_search_input"),
+                        )
+                        if (!isOnline) OfflineBanner(lastSyncLabel = null)
+                    }
+
+                    when {
+                        state.isLoading -> {
+                            Column(
+                                modifier = Modifier
+                                    .widthIn(max = 840.dp)
+                                    .align(Alignment.CenterHorizontally)
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                repeat(5) { SkeletonBox(heightDp = 82) }
+                            }
+                        }
+                        state.error != null && enrichedCustomers.isEmpty() -> {
+                            val err = state.error!!
+                            ErrorStateView(
+                                title = if (isFa) "خطا در دریافت مشتریان" else "Failed to load customers",
+                                message = err.message(settings.language),
+                                hint = err.hint(settings.language),
+                                onRetry = { viewModel.loadCustomers(page = 1, refresh = true) },
+                            )
+                        }
+                        enrichedCustomers.isEmpty() && guestBuyers.isEmpty() -> {
+                            EmptyStateView(
+                                title = if (isFa) "مشتری‌ای یافت نشد" else "No customers found",
+                                subtitle = if (isFa) "مشتریان ثبت‌نام‌شده فروشگاه در اینجا نمایش داده می‌شوند." else "Registered customers will appear here.",
+                            )
+                        }
+                        isExpanded -> {
+                            // Canonical Tablet List-Detail Layout
+                            val activeCustomer = selectedCustomer ?: enrichedCustomers.firstOrNull()
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                LazyColumn(
+                                    modifier = Modifier.weight(0.48f).fillMaxHeight(),
+                                    contentPadding = PaddingValues(bottom = 92.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    items(enrichedCustomers, key = { it.id }) { customer ->
+                                        CustomerListCard(
+                                            customer = customer,
+                                            selected = activeCustomer?.id == customer.id,
+                                            currency = currency,
+                                            toToman = settings.convertIrrToToman,
+                                            language = settings.language,
+                                            onClick = { selectedCustomer = customer },
+                                        )
+                                    }
+                                    if (guestBuyers.isNotEmpty()) {
+                                        item {
+                                            Spacer(Modifier.height(6.dp))
+                                            SectionHeader(title = if (isFa) "خریداران مهمان (از سفارش‌ها)" else "Guest Buyers (from Orders)")
+                                        }
+                                        items(guestBuyers.take(10), key = { it.key }) { gb ->
+                                            GuestBuyerCard(
+                                                summary = gb,
+                                                currency = currency,
+                                                toToman = settings.convertIrrToToman,
+                                                language = settings.language,
+                                                onClick = { onOpenOrder(gb.latestOrder.id) },
                                             )
                                         }
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(customer.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            if (customer.email.isNotBlank()) {
-                                                Text(customer.email, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (state.page < state.totalPages) {
+                                        item {
+                                            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                                OutlinedButton(onClick = { viewModel.loadCustomers(page = state.page + 1) }) {
+                                                    Text(if (isFa) "بارگذاری بیشتر" else "Load More")
+                                                }
                                             }
-                                            Text(
-                                                text = if (isFa) "${PersianNumbers.formatDigits(customer.ordersCount.toString(), true)} سفارش"
-                                                else "${customer.ordersCount} orders",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.secondary,
-                                            )
                                         }
-                                        Text(
-                                            text = CurrencyFormatter.format(customer.totalSpent, currency, settings.convertIrrToToman, settings.language),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary,
+                                    }
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .weight(0.52f)
+                                        .fillMaxHeight()
+                                        .padding(bottom = 92.dp),
+                                ) {
+                                    if (activeCustomer != null) {
+                                        val customerOrders = remember(activeCustomer, ordersState.items) {
+                                            CustomerSpendEnricher.ordersForCustomer(activeCustomer, ordersState.items)
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(20.dp),
+                                            tonalElevation = 2.dp,
+                                            color = MaterialTheme.colorScheme.surface,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)),
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .verticalScroll(rememberScrollState())
+                                                    .padding(20.dp),
+                                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                            ) {
+                                                CustomerDetailContent(
+                                                    customer = activeCustomer,
+                                                    customerOrders = customerOrders,
+                                                    currency = currency,
+                                                    toToman = settings.convertIrrToToman,
+                                                    language = settings.language,
+                                                    calendarType = settings.calendarType,
+                                                    zoneId = zoneId,
+                                                    statusLabels = statusLabels,
+                                                    canEdit = isOnline && store?.canWrite != false,
+                                                    onCall = { ExternalActions.dialPhone(context, activeCustomer.billing.phone) },
+                                                    onEmail = { ExternalActions.sendEmail(context, activeCustomer.email) },
+                                                    onEdit = { editingCustomer = activeCustomer; showEditor = true },
+                                                    onDelete = { customerToDelete = activeCustomer },
+                                                    onOpenOrder = onOpenOrder,
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        EmptyStateView(
+                                            title = if (isFa) "مشتری‌ای انتخاب نشده" else "No customer selected",
+                                            subtitle = if (isFa) "یک مشتری را از لیست انتخاب کنید." else "Select a customer from the list.",
                                         )
                                     }
                                 }
                             }
-                            if (guestOrders.isNotEmpty()) {
-                                item {
-                                    Spacer(Modifier.height(6.dp))
-                                    SectionHeader(title = if (isFa) "خریداران مهمان (از سفارش‌ها)" else "Guest Buyers (from Orders)")
-                                }
-                                items(guestOrders.take(5), key = { "guest_${it.id}" }) { go ->
-                                    WooCard(onClick = { onOpenOrder(go.id) }) {
+                        }
+                        else -> {
+                            // Phone (1-col) & Medium Tablet (2-col)
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .widthIn(max = 840.dp)
+                                    .align(Alignment.CenterHorizontally),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 92.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (isMedium) {
+                                    items(enrichedCustomers.chunked(2), key = { row -> row.joinToString("_") { it.id.toString() } }) { row ->
                                         Row(
-                                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
-                                            Column {
-                                                Text(go.customerDisplayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                                Text(go.billing.phone.ifBlank { go.billing.email }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            row.forEach { customer ->
+                                                CustomerListCard(
+                                                    customer = customer,
+                                                    selected = false,
+                                                    currency = currency,
+                                                    toToman = settings.convertIrrToToman,
+                                                    language = settings.language,
+                                                    onClick = { selectedCustomer = customer },
+                                                    modifier = Modifier.weight(1f),
+                                                )
                                             }
-                                            Text("#${PersianNumbers.formatDigits(go.number, isFa)}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                            if (row.size == 1) Spacer(Modifier.weight(1f))
                                         }
                                     }
+                                } else {
+                                    items(enrichedCustomers, key = { it.id }) { customer ->
+                                        CustomerListCard(
+                                            customer = customer,
+                                            selected = false,
+                                            currency = currency,
+                                            toToman = settings.convertIrrToToman,
+                                            language = settings.language,
+                                            onClick = { selectedCustomer = customer },
+                                        )
+                                    }
                                 }
-                            }
-                            if (state.page < state.totalPages) {
-                                item {
-                                    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                                        OutlinedButton(onClick = { viewModel.loadCustomers(page = state.page + 1) }) {
-                                            Text(if (isFa) "بارگذاری بیشتر" else "Load More")
+
+                                if (guestBuyers.isNotEmpty()) {
+                                    item {
+                                        Spacer(Modifier.height(6.dp))
+                                        SectionHeader(title = if (isFa) "خریداران مهمان (از سفارش‌ها)" else "Guest Buyers (from Orders)")
+                                    }
+                                    items(guestBuyers.take(8), key = { it.key }) { gb ->
+                                        GuestBuyerCard(
+                                            summary = gb,
+                                            currency = currency,
+                                            toToman = settings.convertIrrToToman,
+                                            language = settings.language,
+                                            onClick = { onOpenOrder(gb.latestOrder.id) },
+                                        )
+                                    }
+                                }
+                                if (state.page < state.totalPages) {
+                                    item {
+                                        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                            OutlinedButton(onClick = { viewModel.loadCustomers(page = state.page + 1) }) {
+                                                Text(if (isFa) "بارگذاری بیشتر" else "Load More")
+                                            }
                                         }
                                     }
                                 }
@@ -206,60 +366,47 @@ fun CustomersScreen(
                     }
                 }
             }
-        }
-    }
 
-    // Profile Bottom Sheet
-    selectedCustomer?.let { c ->
-        ModalBottomSheet(onDismissRequest = { selectedCustomer = null }) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(c.fullName, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                if (c.email.isNotBlank()) Text(c.email, style = MaterialTheme.typography.bodyMedium)
-                if (c.billing.phone.isNotBlank()) Text(c.billing.phone, style = MaterialTheme.typography.bodyMedium)
-                val localizedBilling = c.billing.formatLocalized(isFa)
-                if (localizedBilling.isNotBlank()) {
-                    Text(localizedBilling, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // Bottom Sheet for Phone & Medium Tablet (Expanded uses inline side pane!)
+            if (!isExpanded && selectedCustomer != null) {
+                val c = selectedCustomer!!
+                val customerOrders = remember(c, ordersState.items) {
+                    CustomerSpendEnricher.ordersForCustomer(c, ordersState.items)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (c.billing.phone.isNotBlank()) {
-                        FilledTonalButton(onClick = { ExternalActions.dialPhone(context, c.billing.phone) }) {
-                            Icon(Icons.Outlined.Call, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (isFa) "تماس" else "Call")
-                        }
-                    }
-                    if (c.email.isNotBlank()) {
-                        FilledTonalButton(onClick = { ExternalActions.sendEmail(context, c.email) }) {
-                            Icon(Icons.Outlined.Email, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (isFa) "ایمیل" else "Email")
-                        }
-                    }
-                }
-                if (isOnline && store?.canWrite != false) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(
-                            onClick = { editingCustomer = c; selectedCustomer = null; showEditor = true },
-                            modifier = Modifier.weight(1f),
-                        ) { Text(strings.edit) }
-                        Button(
-                            onClick = { customerToDelete = c; selectedCustomer = null },
-                            colors = ButtonDefaults.buttonColors(containerColor = CrimsonError),
-                            modifier = Modifier.weight(1f),
-                        ) { Text(strings.delete) }
+                ModalBottomSheet(onDismissRequest = { selectedCustomer = null }) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CustomerDetailContent(
+                            customer = c,
+                            customerOrders = customerOrders,
+                            currency = currency,
+                            toToman = settings.convertIrrToToman,
+                            language = settings.language,
+                            calendarType = settings.calendarType,
+                            zoneId = zoneId,
+                            statusLabels = statusLabels,
+                            canEdit = isOnline && store?.canWrite != false,
+                            onCall = { ExternalActions.dialPhone(context, c.billing.phone) },
+                            onEmail = { ExternalActions.sendEmail(context, c.email) },
+                            onEdit = { editingCustomer = c; selectedCustomer = null; showEditor = true },
+                            onDelete = { customerToDelete = c; selectedCustomer = null },
+                            onOpenOrder = { id -> selectedCustomer = null; onOpenOrder(id) },
+                        )
+                        Spacer(Modifier.height(16.dp))
                     }
                 }
-                Spacer(Modifier.height(16.dp))
             }
         }
     }
 
     if (showEditor && store != null) {
         CustomerEditorDialog(
-            customer = editingCustomer,
+            initial = editingCustomer,
             isFa = isFa,
             onDismiss = { showEditor = false },
             onSave = { payload ->
@@ -284,11 +431,14 @@ fun CustomersScreen(
             confirmText = strings.delete,
             isDestructive = true,
             onConfirm = {
-                val active = store ?: return@ConfirmActionDialog
                 customerToDelete = null
                 scope.launch {
-                    when (val res = viewModel.container.repository.deleteCustomer(active, c.id)) {
-                        is AppResult.Success -> viewModel.loadCustomers(page = 1, refresh = true)
+                    when (val res = viewModel.container.repository.deleteCustomer(store ?: return@launch, c.id)) {
+                        is AppResult.Success -> {
+                            if (selectedCustomer?.id == c.id) selectedCustomer = null
+                            viewModel.emitMessage(if (isFa) "مشتری حذف شد." else "Customer deleted.")
+                            viewModel.loadCustomers(page = 1, refresh = true)
+                        }
                         is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
                     }
                 }
@@ -299,54 +449,292 @@ fun CustomersScreen(
 }
 
 @Composable
+private fun CustomerListCard(
+    customer: Customer,
+    selected: Boolean,
+    currency: String,
+    toToman: Boolean,
+    language: AppLanguage,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isFa = language == AppLanguage.FA
+    WooCard(
+        onClick = onClick,
+        modifier = modifier.then(
+            if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium)
+            else Modifier
+        ),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = customer.fullName.take(1).uppercase(),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(customer.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (customer.email.isNotBlank()) {
+                    Text(customer.email, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(
+                    text = if (isFa) "${PersianNumbers.formatDigits(customer.ordersCount.toString(), true)} سفارش"
+                    else "${customer.ordersCount} orders",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                )
+            }
+            Text(
+                text = CurrencyFormatter.format(customer.totalSpent, currency, toToman, language),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun GuestBuyerCard(
+    summary: com.example.domain.usecase.GuestBuyerSummary,
+    currency: String,
+    toToman: Boolean,
+    language: AppLanguage,
+    onClick: () -> Unit,
+) {
+    val isFa = language == AppLanguage.FA
+    WooCard(onClick = onClick) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(summary.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = listOfNotNull(
+                        summary.contact.takeIf { it.isNotBlank() },
+                        if (isFa) "${PersianNumbers.formatDigits(summary.ordersCount.toString(), true)} سفارش" else "${summary.ordersCount} orders",
+                    ).joinToString(" • "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = CurrencyFormatter.format(summary.totalSpent, currency, toToman, language),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = "#${PersianNumbers.formatDigits(summary.latestOrder.number, isFa)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomerDetailContent(
+    customer: Customer,
+    customerOrders: List<Order>,
+    currency: String,
+    toToman: Boolean,
+    language: AppLanguage,
+    calendarType: com.example.core.localization.CalendarType,
+    zoneId: ZoneId,
+    statusLabels: Map<String, String>,
+    canEdit: Boolean,
+    onCall: () -> Unit,
+    onEmail: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onOpenOrder: (Long) -> Unit,
+) {
+    val isFa = language == AppLanguage.FA
+    val strings = LocalAppStrings.current
+
+    Text(customer.fullName, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                Text(if (isFa) "مجموع خرید" else "Total Spent", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = CurrencyFormatter.format(customer.totalSpent, currency, toToman, language),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+        Surface(
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                Text(if (isFa) "تعداد سفارش" else "Orders", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = PersianNumbers.formatDigits(customer.ordersCount.toString(), isFa),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.secondary,
+                )
+            }
+        }
+    }
+
+    if (customer.email.isNotBlank()) Text(customer.email, style = MaterialTheme.typography.bodyMedium)
+    if (customer.billing.phone.isNotBlank()) Text(customer.billing.phone, style = MaterialTheme.typography.bodyMedium)
+    val localizedBilling = customer.billing.formatLocalized(isFa)
+    if (localizedBilling.isNotBlank()) {
+        Text(localizedBilling, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (customer.billing.phone.isNotBlank()) {
+            FilledTonalButton(onClick = onCall) {
+                Icon(Icons.Outlined.Call, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (isFa) "تماس" else "Call")
+            }
+        }
+        if (customer.email.isNotBlank()) {
+            FilledTonalButton(onClick = onEmail) {
+                Icon(Icons.Outlined.Email, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (isFa) "ایمیل" else "Email")
+            }
+        }
+    }
+
+    if (canEdit) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = onEdit, modifier = Modifier.weight(1f).height(48.dp)) { Text(strings.edit) }
+            Button(
+                onClick = onDelete,
+                colors = ButtonDefaults.buttonColors(containerColor = CrimsonError),
+                modifier = Modifier.weight(1f).height(48.dp),
+            ) { Text(strings.delete) }
+        }
+    }
+
+    if (customerOrders.isNotEmpty()) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        SectionHeader(title = if (isFa) "سفارش‌های این مشتری" else "Customer Orders")
+        customerOrders.take(8).forEach { ord ->
+            Surface(
+                onClick = { onOpenOrder(ord.id) },
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("#${PersianNumbers.formatDigits(ord.number, isFa)}", fontWeight = FontWeight.Bold)
+                            OrderStatusBadge(
+                                status = ord.status,
+                                isFa = isFa,
+                                customLabel = statusLabels[OrderStatusHelper.normalizeSlug(ord.status)],
+                            )
+                        }
+                        Text(
+                            JalaliCalendar.formatDateTime(ord.dateCreated, zoneId, calendarType, language),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        CurrencyFormatter.format(ord.total, ord.currency.ifBlank { currency }, toToman, language),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun CustomerEditorDialog(
-    customer: Customer?,
+    initial: Customer?,
     isFa: Boolean,
     onDismiss: () -> Unit,
     onSave: (Map<String, Any?>) -> Unit,
 ) {
-    var firstName by remember { mutableStateOf(customer?.firstName.orEmpty()) }
-    var lastName by remember { mutableStateOf(customer?.lastName.orEmpty()) }
-    var email by remember { mutableStateOf(customer?.email.orEmpty()) }
-    var phone by remember { mutableStateOf(customer?.billing?.phone.orEmpty()) }
-    var city by remember { mutableStateOf(customer?.billing?.city.orEmpty()) }
-    var address by remember { mutableStateOf(customer?.billing?.address1.orEmpty()) }
+    var firstName by remember { mutableStateOf(initial?.firstName.orEmpty()) }
+    var lastName by remember { mutableStateOf(initial?.lastName.orEmpty()) }
+    var email by remember { mutableStateOf(initial?.email.orEmpty()) }
+    var phone by remember { mutableStateOf(initial?.billing?.phone.orEmpty()) }
+    var city by remember { mutableStateOf(initial?.billing?.city.orEmpty()) }
+    var address by remember { mutableStateOf(initial?.billing?.address1.orEmpty()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (customer == null) (if (isFa) "افزودن مشتری" else "New Customer") else (if (isFa) "ویرایش مشتری" else "Edit Customer")) },
+        title = { Text(if (initial == null) (if (isFa) "افزودن مشتری جدید" else "New Customer") else (if (isFa) "ویرایش مشتری" else "Edit Customer")) },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 OutlinedTextField(firstName, { firstName = it }, label = { Text(if (isFa) "نام" else "First name") }, singleLine = true)
                 OutlinedTextField(lastName, { lastName = it }, label = { Text(if (isFa) "نام خانوادگی" else "Last name") }, singleLine = true)
-                OutlinedTextField(email, { email = it }, label = { Text(if (isFa) "ایمیل" else "Email") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true)
+                OutlinedTextField(email, { email = it }, label = { Text(if (isFa) "ایمیل *" else "Email *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true)
                 OutlinedTextField(phone, { phone = it }, label = { Text(if (isFa) "تلفن" else "Phone") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true)
                 OutlinedTextField(city, { city = it }, label = { Text(if (isFa) "شهر" else "City") }, singleLine = true)
                 OutlinedTextField(address, { address = it }, label = { Text(if (isFa) "آدرس" else "Address") }, singleLine = true)
             }
         },
         confirmButton = {
-            Button(onClick = {
-                if (email.isBlank()) return@Button
-                onSave(
-                    mapOf(
+            Button(
+                onClick = {
+                    if (email.isBlank()) return@Button
+                    val payload = mapOf<String, Any?>(
                         "first_name" to firstName.trim(),
                         "last_name" to lastName.trim(),
                         "email" to email.trim(),
                         "billing" to mapOf(
                             "first_name" to firstName.trim(),
                             "last_name" to lastName.trim(),
-                            "email" to email.trim(),
                             "phone" to phone.trim(),
+                            "email" to email.trim(),
                             "city" to city.trim(),
                             "address_1" to address.trim(),
                         ),
                     )
-                )
-            }) { Text(if (isFa) "ذخیره" else "Save") }
+                    onSave(payload)
+                },
+            ) { Text(if (isFa) "ذخیره" else "Save") }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(if (isFa) "انصراف" else "Cancel") }
-        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(if (isFa) "انصراف" else "Cancel") } },
     )
 }

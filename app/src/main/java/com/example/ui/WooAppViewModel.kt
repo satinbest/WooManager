@@ -126,6 +126,40 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
     private var productSearchJob: Job? = null
     private var customerSearchJob: Job? = null
 
+    private val lastFetchedAt = mutableMapOf<String, Long>()
+    private val inFlightJobs = mutableMapOf<String, Job>()
+
+    private fun isFresh(key: String, ttlMs: Long): Boolean {
+        val ts = lastFetchedAt[key] ?: return false
+        return (System.currentTimeMillis() - ts) < ttlMs
+    }
+
+    private fun markFetched(key: String) {
+        lastFetchedAt[key] = System.currentTimeMillis()
+    }
+
+    private fun launchDedup(key: String, force: Boolean = false, block: suspend () -> Unit) {
+        val existing = inFlightJobs[key]
+        if (!force && existing != null && existing.isActive) return
+        if (force) existing?.cancel()
+        val job = viewModelScope.launch {
+            try {
+                block()
+            } finally {
+                if (inFlightJobs[key] == kotlin.coroutines.coroutineContext[Job]) {
+                    inFlightJobs.remove(key)
+                }
+            }
+        }
+        inFlightJobs[key] = job
+    }
+
+    companion object {
+        private const val DASHBOARD_TTL_MS = 3 * 60_000L
+        private const val LIST_TTL_MS = 2 * 60_000L
+        private const val META_TTL_MS = 10 * 60_000L
+    }
+
     init {
         viewModelScope.launch {
             // Read directly from DataStore flow (NOT StateFlow default initialValue) to prevent biometric lock bypass
@@ -248,6 +282,9 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
 
     fun logoutAllStores() {
         viewModelScope.launch {
+            inFlightJobs.values.forEach { it.cancel() }
+            inFlightJobs.clear()
+            lastFetchedAt.clear()
             stores.value.forEach { container.repository.clearStoreCache(it.id) }
             container.credentialStore.clearAll()
             container.preferences.setActiveStoreId("")
@@ -260,20 +297,34 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
     }
 
     fun refreshAllForActiveStore() {
+        val storeId = activeStore.value?.id ?: return
+        lastFetchedAt.keys.removeAll { it.startsWith("$storeId:") }
+        // Only fetch Dashboard (which returns latest 100 orders + 50 products) and Order Statuses.
+        // Orders & Products lists hydrate directly from this single snapshot — zero duplicate requests!
+        // Customers, Categories, Coupons, Reviews load lazily when the user opens those screens.
         loadOrderStatuses()
         loadDashboard(refresh = false)
-        loadOrders(page = 1, refresh = false)
-        loadProducts(page = 1, refresh = false)
-        loadCustomers(page = 1, refresh = false)
-        loadCategories()
     }
 
-    fun loadOrderStatuses() {
+    private fun reEnrichCustomersFromOrders(extraOrders: List<Order>) {
+        if (extraOrders.isEmpty() || _customersState.value.items.isEmpty()) return
+        val combinedOrders = (_ordersState.value.items + extraOrders).distinctBy { it.id }
+        _customersState.update { st ->
+            st.copy(
+                items = com.example.domain.usecase.CustomerSpendEnricher.enrichCustomers(st.items, combinedOrders)
+            )
+        }
+    }
+
+    fun loadOrderStatuses(force: Boolean = false) {
         val store = activeStore.value ?: return
+        val cacheKey = "${store.id}:statuses"
+        if (!force && isFresh(cacheKey, META_TTL_MS)) return
         val isFa = settings.value.language == AppLanguage.FA
-        viewModelScope.launch {
+        launchDedup(cacheKey, force = force) {
             when (val res = container.repository.getOrderStatuses(store, isFa)) {
                 is AppResult.Success -> {
+                    markFetched(cacheKey)
                     val existingOrderSlugs = _ordersState.value.items.map { it.status } +
                         _dashboardState.value.metrics.statusCounts.keys
                     _orderStatuses.value = OrderStatusHelper.mergeStatuses(res.data, existingOrderSlugs, isFa)
@@ -292,12 +343,32 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
     // ---------------- Dashboard ----------------
     fun setDashboardRange(range: DateRangeFilter, customStart: LocalDate? = null, customEnd: LocalDate? = null) {
         _dashboardState.update { it.copy(selectedRange = range, customStart = customStart, customEnd = customEnd) }
+        val store = activeStore.value ?: return
+        val prefs = settings.value
+        // Recompute instantaneously from the already-fetched order snapshot (0 server requests!)
+        val instant = container.repository.recomputeDashboardFromSnapshot(
+            store = store,
+            filter = range,
+            calendarType = prefs.calendarType,
+            language = prefs.language,
+            lowStockThreshold = prefs.lowStockThreshold,
+            customStart = customStart,
+            customEnd = customEnd,
+        )
+        if (instant != null) {
+            _dashboardState.update { it.copy(metrics = instant, isLoading = false, error = null) }
+            return
+        }
         loadDashboard(refresh = false)
     }
 
     fun loadDashboard(refresh: Boolean = true) {
         val store = activeStore.value ?: return
-        viewModelScope.launch {
+        val cacheKey = "${store.id}:dashboard"
+        if (!refresh && isFresh(cacheKey, DASHBOARD_TTL_MS) && _dashboardState.value.metrics.lastUpdatedAt > 0L) {
+            return
+        }
+        launchDedup(cacheKey, force = refresh) {
             _dashboardState.update {
                 it.copy(isLoading = !refresh && it.metrics.lastUpdatedAt == 0L, isRefreshing = refresh, error = null)
             }
@@ -315,9 +386,42 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
                 )
             ) {
                 is AppResult.Success -> {
+                    if (!res.data.fromCache) markFetched(cacheKey)
                     mergeStatusesFromSlugs(res.data.statusCounts.keys)
                     _dashboardState.update {
                         it.copy(metrics = res.data, isLoading = false, isRefreshing = false, error = null)
+                    }
+                    // Hydrate Orders & Products lists directly from the single snapshot (zero extra HTTP calls!)
+                    val snapOrders = container.repository.latestSnapshotOrders(store.id)
+                    if (snapOrders.isNotEmpty()) {
+                        val ordersSt = _ordersState.value
+                        if (ordersSt.items.isEmpty() && ordersSt.searchQuery.isBlank() && ordersSt.statusFilter == "any") {
+                            _ordersState.update {
+                                it.copy(
+                                    items = snapOrders,
+                                    totalItems = maxOf(it.totalItems, snapOrders.size),
+                                    isLoading = false,
+                                    error = null,
+                                )
+                            }
+                            markFetched("${store.id}:orders:1:any:")
+                        }
+                        reEnrichCustomersFromOrders(snapOrders)
+                    }
+                    val snapProducts = container.repository.latestSnapshotProducts(store.id)
+                    if (snapProducts.isNotEmpty()) {
+                        val prodSt = _productsState.value
+                        if (prodSt.items.isEmpty() && prodSt.searchQuery.isBlank() && prodSt.statusFilter == "any" && prodSt.stockFilter.isBlank() && prodSt.categoryFilter == null) {
+                            _productsState.update {
+                                it.copy(
+                                    items = snapProducts,
+                                    totalItems = maxOf(it.totalItems, res.data.productsCount, snapProducts.size),
+                                    isLoading = false,
+                                    error = null,
+                                )
+                            }
+                            markFetched("${store.id}:products:1:any::")
+                        }
                     }
                 }
                 is AppResult.Error -> _dashboardState.update {
@@ -332,7 +436,7 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
         _ordersState.update { it.copy(searchQuery = query) }
         orderSearchJob?.cancel()
         orderSearchJob = viewModelScope.launch {
-            delay(350)
+            delay(550)
             loadOrders(page = 1, refresh = false)
         }
     }
@@ -425,7 +529,7 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
         _productsState.update { it.copy(searchQuery = query) }
         productSearchJob?.cancel()
         productSearchJob = viewModelScope.launch {
-            delay(350)
+            delay(550)
             loadProducts(page = 1, refresh = false)
         }
     }
@@ -527,11 +631,24 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
     }
 
     // ---------------- Customers ----------------
+    fun ensureCustomersLoaded() {
+        val store = activeStore.value ?: return
+        val cacheKey = "${store.id}:customers:1:${_customersState.value.searchQuery.trim()}"
+        if (_customersState.value.items.isNotEmpty() && isFresh(cacheKey, LIST_TTL_MS)) return
+        loadCustomers(page = 1, refresh = false)
+    }
+
+    fun ensureCategoriesLoaded() {
+        val store = activeStore.value ?: return
+        if (_categories.value.isNotEmpty() && isFresh("${store.id}:categories", META_TTL_MS)) return
+        loadCategories()
+    }
+
     fun updateCustomerSearch(query: String) {
         _customersState.update { it.copy(searchQuery = query) }
         customerSearchJob?.cancel()
         customerSearchJob = viewModelScope.launch {
-            delay(350)
+            delay(550)
             loadCustomers(page = 1, refresh = false)
         }
     }
@@ -539,7 +656,12 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
     fun loadCustomers(page: Int = 1, refresh: Boolean = false) {
         val store = activeStore.value ?: return
         val s = _customersState.value
-        viewModelScope.launch {
+        val cacheKey = "${store.id}:customers:$page:${s.searchQuery.trim()}"
+        if (!refresh && page == 1 && s.items.isNotEmpty() && isFresh(cacheKey, LIST_TTL_MS)) {
+            reEnrichCustomersFromOrders(_ordersState.value.items)
+            return
+        }
+        launchDedup(cacheKey, force = refresh) {
             _customersState.update {
                 it.copy(
                     isLoading = page == 1 && !refresh && it.items.isEmpty(),
@@ -549,17 +671,24 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
                 )
             }
             when (val res = container.repository.getCustomers(store, page = page, search = s.searchQuery)) {
-                is AppResult.Success -> _customersState.update {
-                    it.copy(
-                        items = if (page == 1) res.data else (it.items + res.data).distinctBy { c -> c.id },
-                        page = page,
-                        totalPages = res.totalPages.coerceAtLeast(1),
-                        totalItems = res.totalItems,
-                        isLoading = false,
-                        isRefreshing = false,
-                        isLoadingMore = false,
-                        error = null,
+                is AppResult.Success -> {
+                    markFetched(cacheKey)
+                    val enriched = com.example.domain.usecase.CustomerSpendEnricher.enrichCustomers(
+                        customers = res.data,
+                        orders = (_ordersState.value.items + container.repository.latestSnapshotOrders(store.id)).distinctBy { it.id },
                     )
+                    _customersState.update {
+                        it.copy(
+                            items = if (page == 1) enriched else (it.items + enriched).distinctBy { c -> c.id },
+                            page = page,
+                            totalPages = res.totalPages.coerceAtLeast(1),
+                            totalItems = res.totalItems,
+                            isLoading = false,
+                            isRefreshing = false,
+                            isLoadingMore = false,
+                            error = null,
+                        )
+                    }
                 }
                 is AppResult.Error -> _customersState.update {
                     it.copy(isLoading = false, isRefreshing = false, isLoadingMore = false, error = res.error)
@@ -571,20 +700,30 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
     // ---------------- Coupons, Categories, Reviews, System ----------------
     fun loadCoupons(search: String = "") {
         val store = activeStore.value ?: return
-        viewModelScope.launch {
+        val cacheKey = "${store.id}:coupons:${search.trim()}"
+        if (search.isBlank() && _couponsState.value.items.isNotEmpty() && isFresh(cacheKey, LIST_TTL_MS)) return
+        launchDedup(cacheKey) {
             _couponsState.update { it.copy(isLoading = true, error = null, searchQuery = search) }
             when (val res = container.repository.getCoupons(store, search = search)) {
-                is AppResult.Success -> _couponsState.update { it.copy(items = res.data, isLoading = false, totalItems = res.totalItems) }
+                is AppResult.Success -> {
+                    markFetched(cacheKey)
+                    _couponsState.update { it.copy(items = res.data, isLoading = false, totalItems = res.totalItems) }
+                }
                 is AppResult.Error -> _couponsState.update { it.copy(isLoading = false, error = res.error) }
             }
         }
     }
 
-    fun loadCategories() {
+    fun loadCategories(force: Boolean = false) {
         val store = activeStore.value ?: return
-        viewModelScope.launch {
+        val cacheKey = "${store.id}:categories"
+        if (!force && _categories.value.isNotEmpty() && isFresh(cacheKey, META_TTL_MS)) return
+        launchDedup(cacheKey, force = force) {
             when (val res = container.repository.getCategories(store)) {
-                is AppResult.Success -> _categories.value = res.data
+                is AppResult.Success -> {
+                    markFetched(cacheKey)
+                    _categories.value = res.data
+                }
                 is AppResult.Error -> Unit
             }
         }

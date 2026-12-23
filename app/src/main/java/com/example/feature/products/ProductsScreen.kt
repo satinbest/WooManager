@@ -60,6 +60,10 @@ fun ProductsScreen(
     val isFa = settings.language == AppLanguage.FA
     val currency = store?.currencyCode ?: "IRR"
 
+    LaunchedEffect(store?.id) {
+        viewModel.ensureCategoriesLoaded()
+    }
+
     Scaffold(
         floatingActionButton = {
             if (isOnline && store?.canWrite != false) {
@@ -194,31 +198,65 @@ fun ProductsScreen(
                         )
                     }
                     else -> {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 92.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            items(state.items, key = { it.id }) { product ->
-                                ProductRowCard(
-                                    product = product,
-                                    currency = currency,
-                                    toToman = settings.convertIrrToToman,
-                                    language = settings.language,
-                                    onClick = { onOpenProduct(product.id) },
-                                )
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val columns = when {
+                                maxWidth >= 1040.dp -> 3
+                                maxWidth >= 620.dp -> 2
+                                else -> 1
                             }
-                            if (state.page < state.totalPages) {
-                                item {
-                                    Box(
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (state.isLoadingMore) {
-                                            CircularProgressIndicator(modifier = Modifier.size(28.dp))
-                                        } else {
-                                            OutlinedButton(onClick = { viewModel.loadProducts(page = state.page + 1) }) {
-                                                Text(if (isFa) "بارگذاری محصولات بیشتر" else "Load More")
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .widthIn(max = 1280.dp)
+                                    .align(Alignment.Center),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 92.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (columns > 1) {
+                                    items(state.items.chunked(columns), key = { row -> row.joinToString("_") { it.id.toString() } }) { row ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            row.forEach { product ->
+                                                Box(modifier = Modifier.weight(1f)) {
+                                                    ProductRowCard(
+                                                        product = product,
+                                                        currency = currency,
+                                                        toToman = settings.convertIrrToToman,
+                                                        language = settings.language,
+                                                        onClick = { onOpenProduct(product.id) },
+                                                    )
+                                                }
+                                            }
+                                            repeat(columns - row.size) {
+                                                Spacer(Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    items(state.items, key = { it.id }) { product ->
+                                        ProductRowCard(
+                                            product = product,
+                                            currency = currency,
+                                            toToman = settings.convertIrrToToman,
+                                            language = settings.language,
+                                            onClick = { onOpenProduct(product.id) },
+                                        )
+                                    }
+                                }
+                                if (state.page < state.totalPages) {
+                                    item {
+                                        Box(
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (state.isLoadingMore) {
+                                                CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                                            } else {
+                                                OutlinedButton(onClick = { viewModel.loadProducts(page = state.page + 1) }) {
+                                                    Text(if (isFa) "بارگذاری محصولات بیشتر" else "Load More")
+                                                }
                                             }
                                         }
                                     }

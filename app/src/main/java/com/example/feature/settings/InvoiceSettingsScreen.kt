@@ -78,64 +78,75 @@ fun InvoiceSettingsScreen(
         },
         bottomBar = {
             Surface(tonalElevation = 3.dp) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.navigationBars)
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                Box(
+                    modifier = Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    OutlinedButton(
-                        onClick = { showSamplePreview = true },
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("invoice_settings_preview_button"),
+                            .fillMaxWidth()
+                            .widthIn(max = 780.dp)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(Icons.Outlined.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isFa) "پیش‌نمایش نمونه" else "Preview")
-                    }
-                    Button(
-                        onClick = {
-                            viewModel.saveInvoiceBuilderSettings(
-                                sellerName = sellerName,
-                                phone = sellerPhone,
-                                address = sellerAddress,
-                                postalCode = sellerPostalCode,
-                                taxId = sellerTaxId,
-                                footerNote = footerNote,
-                                defaultLanguage = defaultLanguage,
-                                defaultToman = defaultToman,
-                                titleFa = titleFa,
-                                titleEn = titleEn,
-                                showQrCode = showQrCode,
-                                showSku = showSku,
-                                showStatus = showStatus,
-                                showCustomerNote = showCustomerNote,
-                                showPaymentShipping = showPaymentShipping,
-                            )
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("invoice_settings_save_button"),
-                    ) {
-                        Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isFa) "ذخیره تنظیمات" else "Save")
+                        OutlinedButton(
+                            onClick = { showSamplePreview = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("invoice_settings_preview_button"),
+                        ) {
+                            Icon(Icons.Outlined.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isFa) "پیش‌نمایش نمونه" else "Preview")
+                        }
+                        Button(
+                            onClick = {
+                                viewModel.saveInvoiceBuilderSettings(
+                                    sellerName = sellerName,
+                                    phone = sellerPhone,
+                                    address = sellerAddress,
+                                    postalCode = sellerPostalCode,
+                                    taxId = sellerTaxId,
+                                    footerNote = footerNote,
+                                    defaultLanguage = defaultLanguage,
+                                    defaultToman = defaultToman,
+                                    titleFa = titleFa,
+                                    titleEn = titleEn,
+                                    showQrCode = showQrCode,
+                                    showSku = showSku,
+                                    showStatus = showStatus,
+                                    showCustomerNote = showCustomerNote,
+                                    showPaymentShipping = showPaymentShipping,
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("invoice_settings_save_button"),
+                        ) {
+                            Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isFa) "ذخیره تنظیمات" else "Save")
+                        }
                     }
                 }
             }
         },
     ) { padding ->
-        LazyColumn(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentAlignment = Alignment.TopCenter,
         ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 780.dp),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
             // Seller Profile
             item {
                 WooCard {
@@ -284,6 +295,7 @@ fun InvoiceSettingsScreen(
                     }
                 }
             }
+        }
         }
     }
 

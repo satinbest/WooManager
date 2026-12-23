@@ -73,7 +73,8 @@ fun CouponsScreen(
         },
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
+        Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+            Column(modifier = Modifier.fillMaxSize().widthIn(max = 900.dp).padding(horizontal = 16.dp)) {
             when {
                 state.isLoading -> {
                     Spacer(Modifier.height(12.dp))
@@ -151,6 +152,7 @@ fun CouponsScreen(
                     }
                 }
             }
+        }
         }
     }
 
