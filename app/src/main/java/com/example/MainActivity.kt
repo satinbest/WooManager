@@ -72,6 +72,7 @@ object WooRoutes {
     const val REVIEWS = "reviews"
     const val STORES = "stores"
     const val SETTINGS = "settings"
+    const val INVOICE_SETTINGS = "settings/invoice"
     const val ABOUT = "about"
 }
 
@@ -440,7 +441,19 @@ private fun WooMainShell(
                             onCancel = { navController.popBackStack() },
                         )
                     }
-                    composable(WooRoutes.SETTINGS) { SettingsScreen(viewModel, onBack = { navController.popBackStack() }) }
+                    composable(WooRoutes.SETTINGS) {
+                        SettingsScreen(
+                            viewModel = viewModel,
+                            onBack = { navController.popBackStack() },
+                            onOpenInvoiceSettings = { navController.navigate(WooRoutes.INVOICE_SETTINGS) },
+                        )
+                    }
+                    composable(WooRoutes.INVOICE_SETTINGS) {
+                        InvoiceSettingsScreen(
+                            viewModel = viewModel,
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
                     composable(WooRoutes.ABOUT) { AboutAndSystemScreen(viewModel, onBack = { navController.popBackStack() }) }
                 }
             }

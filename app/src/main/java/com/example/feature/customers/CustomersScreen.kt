@@ -219,8 +219,9 @@ fun CustomersScreen(
                 Text(c.fullName, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 if (c.email.isNotBlank()) Text(c.email, style = MaterialTheme.typography.bodyMedium)
                 if (c.billing.phone.isNotBlank()) Text(c.billing.phone, style = MaterialTheme.typography.bodyMedium)
-                if (c.billing.formattedAddress.isNotBlank()) {
-                    Text(c.billing.formattedAddress, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val localizedBilling = c.billing.formatLocalized(isFa)
+                if (localizedBilling.isNotBlank()) {
+                    Text(localizedBilling, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (c.billing.phone.isNotBlank()) {

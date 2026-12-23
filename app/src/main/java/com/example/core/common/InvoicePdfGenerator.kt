@@ -39,6 +39,16 @@ data class InvoiceSellerProfile(
     val footerNote: String = "",
 )
 
+data class InvoiceDisplayOptions(
+    val titleFa: String = "",
+    val titleEn: String = "",
+    val showQrCode: Boolean = true,
+    val showSku: Boolean = true,
+    val showStatus: Boolean = true,
+    val showCustomerNote: Boolean = true,
+    val showPaymentShipping: Boolean = true,
+)
+
 data class InvoiceLineRow(
     val index: Int,
     val name: String,
@@ -79,6 +89,10 @@ data class InvoiceData(
     val refundedTotal: BigDecimal,
     val netPayable: BigDecimal,
     val footerNote: String,
+    val invoiceTitle: String,
+    val showQrCode: Boolean,
+    val showSku: Boolean,
+    val showStatus: Boolean,
     val language: AppLanguage,
     val convertIrrToToman: Boolean,
 )
@@ -119,6 +133,7 @@ object InvoicePdfGenerator {
         calendarType: CalendarType,
         language: AppLanguage,
         convertIrrToToman: Boolean,
+        displayOptions: InvoiceDisplayOptions = InvoiceDisplayOptions(),
     ): InvoiceData {
         val isFa = language == AppLanguage.FA
         val zoneId = runCatching { ZoneId.of(store?.timezone ?: "UTC") }
@@ -166,8 +181,8 @@ object InvoicePdfGenerator {
             else -> order.total
         }
 
-        val billingAddr = order.billing.formattedAddress
-        val rawShippingAddr = order.shipping.formattedAddress
+        val billingAddr = order.billing.formatLocalized(isFa)
+        val rawShippingAddr = order.shipping.formatLocalized(isFa)
         val distinctShipping = rawShippingAddr.takeIf { it.isNotBlank() && it != billingAddr }
 
         val refunded = order.totalRefunded.max(BigDecimal.ZERO)
@@ -177,6 +192,11 @@ object InvoicePdfGenerator {
             "از خرید و اعتماد شما سپاسگزاریم."
         } else {
             "Thank you for shopping with us!"
+        }
+        val invoiceTitle = if (isFa) {
+            displayOptions.titleFa.ifBlank { "فاکتور رسمی فروش" }
+        } else {
+            displayOptions.titleEn.ifBlank { "SALES INVOICE" }
         }
 
         return InvoiceData(
@@ -199,10 +219,10 @@ object InvoicePdfGenerator {
             customerEmail = order.billing.email.trim(),
             billingAddress = billingAddr,
             shippingAddress = distinctShipping,
-            paymentMethod = order.paymentMethodTitle.trim(),
-            shippingMethod = order.shippingMethodTitle.trim(),
-            customerNote = order.customerNote.trim(),
-            lines = lines,
+            paymentMethod = if (displayOptions.showPaymentShipping) order.paymentMethodTitle.trim() else "",
+            shippingMethod = if (displayOptions.showPaymentShipping) order.shippingMethodTitle.trim() else "",
+            customerNote = if (displayOptions.showCustomerNote) order.customerNote.trim() else "",
+            lines = lines.map { row -> if (displayOptions.showSku) row else row.copy(sku = "") },
             subtotal = computedSubtotal,
             discountTotal = order.discountTotal.max(BigDecimal.ZERO),
             shippingTotal = order.shippingTotal.max(BigDecimal.ZERO),
@@ -211,6 +231,10 @@ object InvoicePdfGenerator {
             refundedTotal = refunded,
             netPayable = netPayable,
             footerNote = sellerProfile.footerNote.ifBlank { defaultFooter },
+            invoiceTitle = invoiceTitle,
+            showQrCode = displayOptions.showQrCode,
+            showSku = displayOptions.showSku,
+            showStatus = displayOptions.showStatus,
             language = language,
             convertIrrToToman = convertIrrToToman,
         )
@@ -552,7 +576,7 @@ object InvoicePdfGenerator {
 
             val storeTitlePaint = textPaint(16.5f, COLOR_WHITE, boldTf)
             val subtitlePaint = textPaint(9.5f, Color.rgb(225, 214, 246), mediumTf)
-            val invoiceTypeText = if (isFa) "فاکتور رسمی فروش" else "SALES INVOICE"
+            val invoiceTypeText = data.invoiceTitle
             val storeLayout = buildLayout(data.sellerName, storeTitlePaint, titleBoxW)
             val subLayout = buildLayout(
                 if (data.sellerWebsite.isNotBlank()) "$invoiceTypeText  •  ${data.sellerWebsite}" else invoiceTypeText,
@@ -576,16 +600,18 @@ object InvoicePdfGenerator {
             } else {
                 "Invoice #${data.orderNumber}"
             }
-            val statusText = if (isFa) "وضعیت: ${data.statusLabel}" else "Status: ${data.statusLabel}"
 
             val numL = buildLayout(invNumText, numLabelPaint, metaBoxW - 18f, Layout.Alignment.ALIGN_CENTER)
             val dateL = buildLayout(data.dateLabel, metaDetailPaint, metaBoxW - 18f, Layout.Alignment.ALIGN_CENTER)
-            val statL = buildLayout(statusText, metaDetailPaint, metaBoxW - 18f, Layout.Alignment.ALIGN_CENTER)
-            val metaH = numL.height + dateL.height + statL.height + 6f
+            val statL = if (data.showStatus) {
+                val statusText = if (isFa) "وضعیت: ${data.statusLabel}" else "Status: ${data.statusLabel}"
+                buildLayout(statusText, metaDetailPaint, metaBoxW - 18f, Layout.Alignment.ALIGN_CENTER)
+            } else null
+            val metaH = numL.height + dateL.height + (statL?.let { it.height + 3f } ?: 0f) + 3f
             var my = metaRect.top + (metaRect.height() - metaH) / 2f
             drawLayout(canvas, numL, metaRect.left + 9f, my); my += numL.height + 3f
             drawLayout(canvas, dateL, metaRect.left + 9f, my); my += dateL.height + 3f
-            drawLayout(canvas, statL, metaRect.left + 9f, my)
+            if (statL != null) drawLayout(canvas, statL, metaRect.left + 9f, my)
 
             return bannerTop + bannerH + 14f
         }
@@ -870,7 +896,7 @@ object InvoicePdfGenerator {
             canvas.drawLine(MARGIN, footerTop, PAGE_WIDTH - MARGIN, footerTop, strokePaint)
 
             val qrSize = 48f
-            val qrBmp = if (isLastPage && data.sellerQrUrl.isNotBlank()) {
+            val qrBmp = if (isLastPage && data.showQrCode && data.sellerQrUrl.isNotBlank()) {
                 createQrBitmap(data.sellerQrUrl, 160)
             } else null
 

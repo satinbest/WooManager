@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.3 (2026-12-23)
+- Added **Iranian province/city/country localization (`IranLocationFormatter`)** translating all 31 WooCommerce Iranian province codes (e.g. `ISF` → `اصفهان`, `THR` → `تهران`, `FRS` → `فارس`, `RKH` → `خراسان رضوی`), English city names, and `IR` → `ایران` across Order Details, Customer profiles, and PDF invoices (with automatic duplicate state/city suppression).
+- Added dedicated **Invoice Builder Settings screen (`مدیریت و تنظیمات فاکتور ساز`)** accessible from Settings, supporting seller identity details, default PDF language (`مطابق برنامه` / `فارسی` / `English`), default Rial/Toman display, custom FA/EN invoice titles, footer note, section visibility toggles (QR code, SKU, status badge, payment/shipping, customer note), and a live **Sample Invoice Preview**.
+- Added complete customer **PDF Invoice generator (`InvoicePdfGenerator`)** using native A4 vector PDFs with bundled **Vazirmatn** fonts, RTL/LTR layout, multi-page table continuation, store QR code, and zero-permission Share / Save (SAF) / Print (`PrintManager`) / Open actions.
+- Bumped `versionCode = 4` / `versionName = "1.0.3"`.
+
 ## 1.0.2 (2026-12-22)
 - Persistent APK signing in GitHub Actions (reads `DEBUG_KEYSTORE_BASE64` secret first, falls back to `actions/cache@v4` with key `woomanager-debug-keystore-v1`) and bumped `versionCode = 3` / `versionName = "1.0.2"` so updates install cleanly over previous builds.
 - Full support for **custom WooCommerce order statuses** via `GET /wp-json/wc/v3/reports/orders/totals` and runtime order discovery (`wc-` prefix normalization, localized labels, deterministic distinct colors, filter chips, status change selector, and dynamic donut charts on Dashboard & Reports).

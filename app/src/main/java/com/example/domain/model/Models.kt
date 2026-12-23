@@ -40,10 +40,24 @@ data class Address(
     val phone: String = "",
 ) {
     val fullName: String get() = "$firstName $lastName".trim()
-    val formattedAddress: String
-        get() = listOf(address1, address2, city, state, postcode, country)
-            .filter { it.isNotBlank() }
-            .joinToString("، ")
+    val formattedAddress: String get() = formatLocalized(isFa = true)
+
+    fun formatLocalized(isFa: Boolean): String {
+        val resolvedState = com.example.core.localization.IranLocationFormatter.formatState(state, isFa)
+        val resolvedCity = com.example.core.localization.IranLocationFormatter.formatCity(city, isFa)
+        val resolvedCountry = com.example.core.localization.IranLocationFormatter.formatCountry(country, isFa)
+        val parts = mutableListOf<String>()
+        if (address1.isNotBlank()) parts.add(address1.trim())
+        if (address2.isNotBlank()) parts.add(address2.trim())
+        if (resolvedState.isNotBlank() && resolvedState !in parts) parts.add(resolvedState)
+        if (resolvedCity.isNotBlank() && resolvedCity != resolvedState && resolvedCity !in parts) {
+            parts.add(resolvedCity)
+        }
+        if (postcode.isNotBlank()) parts.add(postcode.trim())
+        if (resolvedCountry.isNotBlank()) parts.add(resolvedCountry)
+        val sep = if (isFa) "، " else ", "
+        return parts.joinToString(sep)
+    }
 }
 
 data class OrderLineItem(

@@ -35,6 +35,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.common.ExternalActions
+import com.example.core.common.InvoiceDisplayOptions
 import com.example.core.common.InvoicePdfGenerator
 import com.example.core.common.InvoiceSellerProfile
 import com.example.core.localization.AppLanguage
@@ -54,23 +55,42 @@ fun InvoicePreviewDialog(
     customStatusLabel: String?,
     viewModel: WooAppViewModel,
     onDismiss: () -> Unit,
+    overrideSellerProfile: InvoiceSellerProfile? = null,
+    overrideDisplayOptions: InvoiceDisplayOptions? = null,
+    overrideDefaultLanguage: AppLanguage? = null,
+    overrideDefaultToman: Boolean? = null,
 ) {
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val appIsFa = settings.language == AppLanguage.FA
 
-    var invoiceLang by remember(order.id) { mutableStateOf(settings.language) }
-    var convertToToman by remember(order.id) { mutableStateOf(settings.convertIrrToToman) }
+    val initialLang = overrideDefaultLanguage ?: when (settings.invoiceDefaultLanguage) {
+        "FA" -> AppLanguage.FA
+        "EN" -> AppLanguage.EN
+        else -> settings.language
+    }
+    var invoiceLang by remember(order.id, initialLang) { mutableStateOf(initialLang) }
+    var convertToToman by remember(order.id, overrideDefaultToman, settings.invoiceDefaultToman) {
+        mutableStateOf(overrideDefaultToman ?: settings.invoiceDefaultToman)
+    }
     var showSellerEditor by remember { mutableStateOf(false) }
 
-    var sellerName by remember(settings.invoiceSellerName, store?.name) {
-        mutableStateOf(settings.invoiceSellerName.ifBlank { store?.name.orEmpty() })
+    val baseSeller = overrideSellerProfile ?: InvoiceSellerProfile(
+        name = settings.invoiceSellerName,
+        phone = settings.invoiceSellerPhone,
+        address = settings.invoiceSellerAddress,
+        postalCode = settings.invoiceSellerPostalCode,
+        taxId = settings.invoiceSellerTaxId,
+        footerNote = settings.invoiceFooterNote,
+    )
+    var sellerName by remember(baseSeller.name, store?.name) {
+        mutableStateOf(baseSeller.name.ifBlank { store?.name.orEmpty() })
     }
-    var sellerPhone by remember(settings.invoiceSellerPhone) { mutableStateOf(settings.invoiceSellerPhone) }
-    var sellerAddress by remember(settings.invoiceSellerAddress) { mutableStateOf(settings.invoiceSellerAddress) }
-    var sellerPostalCode by remember(settings.invoiceSellerPostalCode) { mutableStateOf(settings.invoiceSellerPostalCode) }
-    var sellerTaxId by remember(settings.invoiceSellerTaxId) { mutableStateOf(settings.invoiceSellerTaxId) }
-    var footerNote by remember(settings.invoiceFooterNote) { mutableStateOf(settings.invoiceFooterNote) }
+    var sellerPhone by remember(baseSeller.phone) { mutableStateOf(baseSeller.phone) }
+    var sellerAddress by remember(baseSeller.address) { mutableStateOf(baseSeller.address) }
+    var sellerPostalCode by remember(baseSeller.postalCode) { mutableStateOf(baseSeller.postalCode) }
+    var sellerTaxId by remember(baseSeller.taxId) { mutableStateOf(baseSeller.taxId) }
+    var footerNote by remember(baseSeller.footerNote) { mutableStateOf(baseSeller.footerNote) }
 
     var generatedFile by remember { mutableStateOf<File?>(null) }
     var renderedPages by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
@@ -109,6 +129,15 @@ fun InvoicePreviewDialog(
                 taxId = sellerTaxId,
                 footerNote = footerNote,
             )
+            val displayOptions = overrideDisplayOptions ?: InvoiceDisplayOptions(
+                titleFa = settings.invoiceTitleFa,
+                titleEn = settings.invoiceTitleEn,
+                showQrCode = settings.invoiceShowQrCode,
+                showSku = settings.invoiceShowSku,
+                showStatus = settings.invoiceShowStatus,
+                showCustomerNote = settings.invoiceShowCustomerNote,
+                showPaymentShipping = settings.invoiceShowPaymentShipping,
+            )
             val data = InvoicePdfGenerator.buildInvoiceData(
                 order = order,
                 store = store,
@@ -117,6 +146,7 @@ fun InvoicePreviewDialog(
                 calendarType = settings.calendarType,
                 language = invoiceLang,
                 convertIrrToToman = convertToToman,
+                displayOptions = displayOptions,
             )
             val result = withContext(Dispatchers.IO) {
                 val pdfFile = InvoicePdfGenerator.generatePdfFile(context, data)

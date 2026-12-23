@@ -380,6 +380,98 @@ class WooManagerUnitTests {
         assertEquals(java.math.BigDecimal("850000"), data.netPayable)
         assertEquals("در حال انجام", data.statusLabel)
     }
+
+    @Test
+    fun iranLocationFormatter_resolvesProvinceCityAndCountryCodes() {
+        assertEquals("اصفهان", com.example.core.localization.IranLocationFormatter.formatState("ISF", true))
+        assertEquals("اصفهان", com.example.core.localization.IranLocationFormatter.formatState("IR-ESF", true))
+        assertEquals("Isfahan", com.example.core.localization.IranLocationFormatter.formatState("ISF", false))
+        assertEquals("تهران", com.example.core.localization.IranLocationFormatter.formatState("THR", true))
+        assertEquals("خراسان رضوی", com.example.core.localization.IranLocationFormatter.formatState("RKH", true))
+        assertEquals("آذربایجان شرقی", com.example.core.localization.IranLocationFormatter.formatState("EAZ", true))
+        assertEquals("فارس", com.example.core.localization.IranLocationFormatter.formatState("FRS", true))
+        assertEquals("شیراز", com.example.core.localization.IranLocationFormatter.formatCity("Shiraz", true))
+        assertEquals("ایران", com.example.core.localization.IranLocationFormatter.formatCountry("IR", true))
+
+        val addr = com.example.domain.model.Address(
+            address1 = "خیابان چهارباغ",
+            city = "ISF",
+            state = "ISF",
+            country = "IR",
+        )
+        assertEquals("خیابان چهارباغ، اصفهان، ایران", addr.formatLocalized(true))
+    }
+
+    @Test
+    fun invoicePdfGenerator_respectsDisplayOptions() {
+        val addr = com.example.domain.model.Address(
+            firstName = "علی",
+            lastName = "محمدی",
+            address1 = "خیابان آزادی",
+            city = "Tehran",
+            state = "THR",
+            country = "IR",
+        )
+        val order = com.example.domain.model.Order(
+            id = 99,
+            number = "2099",
+            status = "completed",
+            currency = "IRR",
+            dateCreated = "2026-12-23T12:00:00",
+            dateModified = "2026-12-23T12:00:00",
+            total = java.math.BigDecimal("500000"),
+            subtotal = java.math.BigDecimal("500000"),
+            discountTotal = java.math.BigDecimal.ZERO,
+            shippingTotal = java.math.BigDecimal.ZERO,
+            totalTax = java.math.BigDecimal.ZERO,
+            customerId = 1,
+            billing = addr,
+            shipping = addr,
+            paymentMethod = "cod",
+            paymentMethodTitle = "پرداخت در محل",
+            shippingMethodTitle = "پیک موتوری",
+            customerNote = "فوری",
+            lineItems = listOf(
+                com.example.domain.model.OrderLineItem(
+                    id = 1,
+                    name = "کتاب",
+                    productId = 5,
+                    quantity = 1,
+                    subtotal = java.math.BigDecimal("500000"),
+                    total = java.math.BigDecimal("500000"),
+                    sku = "BOOK-1",
+                    price = java.math.BigDecimal("500000"),
+                ),
+            ),
+            refunds = emptyList(),
+            totalRefunded = java.math.BigDecimal.ZERO,
+        )
+        val data = com.example.core.common.InvoicePdfGenerator.buildInvoiceData(
+            order = order,
+            store = null,
+            sellerProfile = com.example.core.common.InvoiceSellerProfile(name = "کتابفروشی"),
+            customStatusLabel = null,
+            calendarType = com.example.core.localization.CalendarType.JALALI,
+            language = com.example.core.localization.AppLanguage.FA,
+            convertIrrToToman = true,
+            displayOptions = com.example.core.common.InvoiceDisplayOptions(
+                titleFa = "پیش‌فاکتور فروش",
+                showQrCode = false,
+                showSku = false,
+                showStatus = false,
+                showCustomerNote = false,
+                showPaymentShipping = false,
+            ),
+        )
+        assertEquals("پیش‌فاکتور فروش", data.invoiceTitle)
+        assertFalse(data.showQrCode)
+        assertFalse(data.showStatus)
+        assertEquals("", data.lines.first().sku)
+        assertEquals("", data.customerNote)
+        assertEquals("", data.paymentMethod)
+        assertEquals("", data.shippingMethod)
+        assertEquals("خیابان آزادی، تهران، ایران", data.billingAddress)
+    }
 }
 
 

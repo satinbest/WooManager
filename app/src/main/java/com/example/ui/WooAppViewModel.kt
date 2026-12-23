@@ -662,6 +662,48 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun saveInvoiceBuilderSettings(
+        sellerName: String,
+        phone: String,
+        address: String,
+        postalCode: String,
+        taxId: String,
+        footerNote: String,
+        defaultLanguage: String,
+        defaultToman: Boolean,
+        titleFa: String,
+        titleEn: String,
+        showQrCode: Boolean,
+        showSku: Boolean,
+        showStatus: Boolean,
+        showCustomerNote: Boolean,
+        showPaymentShipping: Boolean,
+    ) {
+        viewModelScope.launch {
+            container.preferences.setInvoiceBuilderSettings(
+                sellerName = sellerName,
+                phone = phone,
+                address = address,
+                postalCode = postalCode,
+                taxId = taxId,
+                footerNote = footerNote,
+                defaultLanguage = defaultLanguage,
+                defaultToman = defaultToman,
+                titleFa = titleFa,
+                titleEn = titleEn,
+                showQrCode = showQrCode,
+                showSku = showSku,
+                showStatus = showStatus,
+                showCustomerNote = showCustomerNote,
+                showPaymentShipping = showPaymentShipping,
+            )
+            emitMessage(
+                if (settings.value.language == AppLanguage.FA) "تنظیمات فاکتور ساز ذخیره شد."
+                else "Invoice builder settings saved."
+            )
+        }
+    }
+
     // ---------------- GitHub Releases Update Checker ----------------
     fun saveGithubRepoSlug(rawInput: String, checkNow: Boolean = true): Boolean {
         val isFa = settings.value.language == AppLanguage.FA

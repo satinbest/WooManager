@@ -644,14 +644,16 @@ fun OrderDetailScreen(
                                 }
                             }
                         }
-                        if (o.billing.formattedAddress.isNotBlank()) {
+                        val billingLocalized = o.billing.formatLocalized(isFa)
+                        if (billingLocalized.isNotBlank()) {
                             HorizontalDivider()
                             Text(if (isFa) "آدرس صورتحساب" else "Billing Address", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(o.billing.formattedAddress, style = MaterialTheme.typography.bodySmall)
+                            Text(billingLocalized, style = MaterialTheme.typography.bodySmall)
                         }
-                        if (o.shipping.formattedAddress.isNotBlank()) {
+                        val shippingLocalized = o.shipping.formatLocalized(isFa)
+                        if (shippingLocalized.isNotBlank()) {
                             Text(if (isFa) "آدرس ارسال" else "Shipping Address", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(o.shipping.formattedAddress, style = MaterialTheme.typography.bodySmall)
+                            Text(shippingLocalized, style = MaterialTheme.typography.bodySmall)
                         }
                         if (o.paymentMethodTitle.isNotBlank()) {
                             Text("${if (isFa) "روش پرداخت:" else "Payment:"} ${o.paymentMethodTitle}", style = MaterialTheme.typography.bodySmall)

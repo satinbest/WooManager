@@ -33,6 +33,15 @@ data class UserSettings(
     val invoiceSellerPostalCode: String = "",
     val invoiceSellerTaxId: String = "",
     val invoiceFooterNote: String = "",
+    val invoiceDefaultLanguage: String = "APP", // APP, FA, EN
+    val invoiceDefaultToman: Boolean = true,
+    val invoiceTitleFa: String = "",
+    val invoiceTitleEn: String = "",
+    val invoiceShowQrCode: Boolean = true,
+    val invoiceShowSku: Boolean = true,
+    val invoiceShowStatus: Boolean = true,
+    val invoiceShowCustomerNote: Boolean = true,
+    val invoiceShowPaymentShipping: Boolean = true,
 )
 
 class AppPreferences(private val context: Context) {
@@ -55,6 +64,15 @@ class AppPreferences(private val context: Context) {
         val INVOICE_SELLER_POSTAL_CODE = stringPreferencesKey("invoice_seller_postal_code")
         val INVOICE_SELLER_TAX_ID = stringPreferencesKey("invoice_seller_tax_id")
         val INVOICE_FOOTER_NOTE = stringPreferencesKey("invoice_footer_note")
+        val INVOICE_DEFAULT_LANGUAGE = stringPreferencesKey("invoice_default_language")
+        val INVOICE_DEFAULT_TOMAN = booleanPreferencesKey("invoice_default_toman")
+        val INVOICE_TITLE_FA = stringPreferencesKey("invoice_title_fa")
+        val INVOICE_TITLE_EN = stringPreferencesKey("invoice_title_en")
+        val INVOICE_SHOW_QR = booleanPreferencesKey("invoice_show_qr")
+        val INVOICE_SHOW_SKU = booleanPreferencesKey("invoice_show_sku")
+        val INVOICE_SHOW_STATUS = booleanPreferencesKey("invoice_show_status")
+        val INVOICE_SHOW_CUSTOMER_NOTE = booleanPreferencesKey("invoice_show_customer_note")
+        val INVOICE_SHOW_PAYMENT_SHIPPING = booleanPreferencesKey("invoice_show_payment_shipping")
     }
 
     val settingsFlow: Flow<UserSettings> = context.appPrefsDataStore.data.map { prefs ->
@@ -83,6 +101,15 @@ class AppPreferences(private val context: Context) {
             invoiceSellerPostalCode = prefs[Keys.INVOICE_SELLER_POSTAL_CODE] ?: "",
             invoiceSellerTaxId = prefs[Keys.INVOICE_SELLER_TAX_ID] ?: "",
             invoiceFooterNote = prefs[Keys.INVOICE_FOOTER_NOTE] ?: "",
+            invoiceDefaultLanguage = prefs[Keys.INVOICE_DEFAULT_LANGUAGE] ?: "APP",
+            invoiceDefaultToman = prefs[Keys.INVOICE_DEFAULT_TOMAN] ?: true,
+            invoiceTitleFa = prefs[Keys.INVOICE_TITLE_FA] ?: "",
+            invoiceTitleEn = prefs[Keys.INVOICE_TITLE_EN] ?: "",
+            invoiceShowQrCode = prefs[Keys.INVOICE_SHOW_QR] ?: true,
+            invoiceShowSku = prefs[Keys.INVOICE_SHOW_SKU] ?: true,
+            invoiceShowStatus = prefs[Keys.INVOICE_SHOW_STATUS] ?: true,
+            invoiceShowCustomerNote = prefs[Keys.INVOICE_SHOW_CUSTOMER_NOTE] ?: true,
+            invoiceShowPaymentShipping = prefs[Keys.INVOICE_SHOW_PAYMENT_SHIPPING] ?: true,
         )
     }
 
@@ -149,6 +176,42 @@ class AppPreferences(private val context: Context) {
             prefs[Keys.INVOICE_SELLER_POSTAL_CODE] = postalCode.trim()
             prefs[Keys.INVOICE_SELLER_TAX_ID] = taxId.trim()
             prefs[Keys.INVOICE_FOOTER_NOTE] = footerNote.trim()
+        }
+    }
+
+    suspend fun setInvoiceBuilderSettings(
+        sellerName: String,
+        phone: String,
+        address: String,
+        postalCode: String,
+        taxId: String,
+        footerNote: String,
+        defaultLanguage: String,
+        defaultToman: Boolean,
+        titleFa: String,
+        titleEn: String,
+        showQrCode: Boolean,
+        showSku: Boolean,
+        showStatus: Boolean,
+        showCustomerNote: Boolean,
+        showPaymentShipping: Boolean,
+    ) {
+        context.appPrefsDataStore.edit { prefs ->
+            prefs[Keys.INVOICE_SELLER_NAME] = sellerName.trim()
+            prefs[Keys.INVOICE_SELLER_PHONE] = phone.trim()
+            prefs[Keys.INVOICE_SELLER_ADDRESS] = address.trim()
+            prefs[Keys.INVOICE_SELLER_POSTAL_CODE] = postalCode.trim()
+            prefs[Keys.INVOICE_SELLER_TAX_ID] = taxId.trim()
+            prefs[Keys.INVOICE_FOOTER_NOTE] = footerNote.trim()
+            prefs[Keys.INVOICE_DEFAULT_LANGUAGE] = defaultLanguage
+            prefs[Keys.INVOICE_DEFAULT_TOMAN] = defaultToman
+            prefs[Keys.INVOICE_TITLE_FA] = titleFa.trim()
+            prefs[Keys.INVOICE_TITLE_EN] = titleEn.trim()
+            prefs[Keys.INVOICE_SHOW_QR] = showQrCode
+            prefs[Keys.INVOICE_SHOW_SKU] = showSku
+            prefs[Keys.INVOICE_SHOW_STATUS] = showStatus
+            prefs[Keys.INVOICE_SHOW_CUSTOMER_NOTE] = showCustomerNote
+            prefs[Keys.INVOICE_SHOW_PAYMENT_SHIPPING] = showPaymentShipping
         }
     }
 }
