@@ -1,12 +1,19 @@
 package com.example.feature.dashboard
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -85,8 +92,12 @@ fun DashboardScreen(
         runCatching { ZoneId.of(store?.timezone ?: "UTC") }.getOrDefault(ZoneId.systemDefault())
     }
 
+    val calmEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val isWide = maxWidth >= 700.dp
+        // Content pane width after NavigationRail on portrait tablets is ~580–650dp.
+        val isWide = maxWidth >= 540.dp
+        val isExpanded = maxWidth >= 860.dp
 
         PullToRefreshBox(
             isRefreshing = state.isRefreshing,
@@ -97,9 +108,9 @@ fun DashboardScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.background)
-                    .widthIn(max = 1180.dp)
+                    .widthIn(max = 1220.dp)
                     .align(Alignment.TopCenter),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
             // Top bar with active store selector
@@ -131,24 +142,37 @@ fun DashboardScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isOnline) StatusCompleted else StatusPending),
-                            )
-                            Text(
-                                text = if (isOnline) {
-                                    if (isFa) "متصل به API v3" else "Connected to API v3"
-                                } else {
-                                    if (isFa) "آفلاین" else "Offline"
-                                } + (lastSyncLabel?.let { " • $it" } ?: ""),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isOnline) StatusCompleted else StatusPending),
+                                )
+                                Text(
+                                    text = if (isOnline) {
+                                        if (isFa) "متصل به API v3" else "Connected to API v3"
+                                    } else {
+                                        if (isFa) "آفلاین" else "Offline"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                                if (!lastSyncLabel.isNullOrBlank()) {
+                                    Text(
+                                        text = "•",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    )
+                                    Text(
+                                        text = lastSyncLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                     }
                     }
                     Row {
@@ -196,16 +220,20 @@ fun DashboardScreen(
             // Date range filter chips
             item {
                 LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(DateRangeFilter.entries.filter { it != DateRangeFilter.CUSTOM }) { range ->
+                        val selected = state.selectedRange == range
                         FilterChip(
-                            selected = state.selectedRange == range,
+                            selected = selected,
                             onClick = { viewModel.setDashboardRange(range) },
+                            shape = RoundedCornerShape(12.dp),
                             label = {
                                 Text(
                                     text = if (isFa) range.labelFa else range.labelEn,
                                     style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                 )
                             },
                             modifier = Modifier.testTag("dashboard_range_${range.name.lowercase()}"),
@@ -235,86 +263,72 @@ fun DashboardScreen(
                     )
                 }
             } else {
-                // Hero revenue gradient banner
+                // Executive Hero + Financial Breakdown (paired side-by-side on tablets, stacked on phones)
                 item {
-                    val comparison = metrics.comparisonPercent
-                    val compText = comparison?.let {
-                        val sign = if (it >= 0) "+" else ""
-                        PersianNumbers.formatDigits(String.format(Locale.US, "%s%.1f%%", sign, it), isFa)
-                    }
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.large,
-                        color = Color.Transparent,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    brush = Brush.linearGradient(
-                                        colors = listOf(PlumPrimary, PlumPrimaryLight),
-                                    ),
+                    AnimatedContent(
+                        targetState = state.selectedRange,
+                        transitionSpec = {
+                            fadeIn(tween(340, easing = calmEase)) togetherWith
+                                fadeOut(tween(200, easing = calmEase))
+                        },
+                        label = "dashboard_hero_range",
+                    ) { activeRange ->
+                        if (isWide) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Max),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                HeroRevenueCard(
+                                    metrics = metrics,
+                                    rangeLabel = if (isFa) activeRange.labelFa else activeRange.labelEn,
+                                    isFa = isFa,
+                                    strings = strings,
+                                    money = ::money,
+                                    num = ::num,
+                                    modifier = Modifier
+                                        .weight(1.12f)
+                                        .fillMaxHeight(),
                                 )
-                                .padding(18.dp),
-                        ) {
-                            Column {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = "${strings.netSales} (${if (isFa) state.selectedRange.labelFa else state.selectedRange.labelEn})",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = Color.White.copy(alpha = 0.85f),
-                                    )
-                                    if (compText != null) {
-                                        Surface(
-                                            color = if ((comparison ?: 0.0) >= 0) MintSecondary.copy(alpha = 0.30f) else CrimsonError.copy(alpha = 0.30f),
-                                            shape = RoundedCornerShape(8.dp),
-                                        ) {
-                                            Text(
-                                                text = "$compText ${if (isFa) "نسبت به دوره قبل" else "vs prev"}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Color.White,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    text = money(metrics.netSales),
-                                    style = MaterialTheme.typography.headlineLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
+                                FinancialBreakdownCard(
+                                    metrics = metrics,
+                                    isFa = isFa,
+                                    strings = strings,
+                                    money = ::money,
+                                    onNavigateReports = onNavigateReports,
+                                    modifier = Modifier
+                                        .weight(0.88f)
+                                        .fillMaxHeight(),
                                 )
-                                Spacer(Modifier.height(14.dp))
-                                Row(
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                HeroRevenueCard(
+                                    metrics = metrics,
+                                    rangeLabel = if (isFa) activeRange.labelFa else activeRange.labelEn,
+                                    isFa = isFa,
+                                    strings = strings,
+                                    money = ::money,
+                                    num = ::num,
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    HeroMiniStat(
-                                        label = strings.grossSales,
-                                        value = money(metrics.grossSales),
-                                    )
-                                    HeroMiniStat(
-                                        label = strings.ordersCount,
-                                        value = num(metrics.ordersCount),
-                                    )
-                                    HeroMiniStat(
-                                        label = strings.avgOrderValue,
-                                        value = money(metrics.averageOrderValue),
-                                    )
-                                }
+                                )
+                                FinancialBreakdownCard(
+                                    metrics = metrics,
+                                    isFa = isFa,
+                                    strings = strings,
+                                    money = ::money,
+                                    onNavigateReports = onNavigateReports,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
                             }
                         }
                     }
                 }
 
-                // Today / Yesterday / Week / Month adaptive strip (4-col on tablet, 2x2 on phone)
+                // Today / Yesterday / Week / Month strip (4-col on landscape tablet, crisp 2x2 on portrait tablet/phone)
                 item {
-                    if (isWide) {
+                    if (isExpanded) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             MetricCard(
                                 title = if (isFa) "فروش امروز" else "Today",
@@ -379,28 +393,6 @@ fun DashboardScreen(
                                     modifier = Modifier.weight(1f),
                                 )
                             }
-                        }
-                    }
-                }
-
-                // Financial breakdown card
-                item {
-                    WooCard {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            SectionHeader(
-                                title = if (isFa) "تفکیک دقیق مالی" else "Financial Breakdown",
-                                actionText = strings.moreReports,
-                                onActionClick = onNavigateReports,
-                            )
-                            FinancialRow(strings.grossSales, money(metrics.grossSales), MaterialTheme.colorScheme.onSurface)
-                            FinancialRow(strings.netSales, money(metrics.netSales), StatusCompleted)
-                            FinancialRow(strings.tax, money(metrics.taxTotal), MaterialTheme.colorScheme.onSurfaceVariant)
-                            FinancialRow(strings.shipping, money(metrics.shippingTotal), MaterialTheme.colorScheme.onSurfaceVariant)
-                            FinancialRow(strings.discount, money(metrics.discountTotal), AmberTertiary)
-                            FinancialRow(strings.refunds, money(metrics.refundsTotal), CrimsonError)
                         }
                     }
                 }
@@ -724,6 +716,164 @@ fun DashboardScreen(
             }
         }
     }
+    }
+}
+
+@Composable
+private fun HeroRevenueCard(
+    metrics: com.example.domain.model.DashboardMetrics,
+    rangeLabel: String,
+    isFa: Boolean,
+    strings: com.example.core.localization.AppStrings,
+    money: (java.math.BigDecimal) -> String,
+    num: (Int) -> String,
+    modifier: Modifier = Modifier,
+) {
+    val comparison = metrics.comparisonPercent
+    val compText = comparison?.let {
+        val sign = if (it >= 0) "+" else ""
+        PersianNumbers.formatDigits(String.format(Locale.US, "%s%.1f%%", sign, it), isFa)
+    }
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.large,
+        color = Color.Transparent,
+        tonalElevation = 2.dp,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    brush = Brush.linearGradient(
+                        colors = listOf(PlumPrimary, PlumPrimaryLight),
+                    ),
+                ),
+        ) {
+            // Subtle ambient orbs for refined executive depth
+            Canvas(modifier = Modifier.matchParentSize()) {
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.08f),
+                    radius = size.maxDimension * 0.42f,
+                    center = Offset(size.width * 0.14f, size.height * 0.15f),
+                )
+                drawCircle(
+                    color = MintSecondary.copy(alpha = 0.16f),
+                    radius = size.maxDimension * 0.34f,
+                    center = Offset(size.width * 0.92f, size.height * 0.95f),
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${strings.netSales} ($rangeLabel)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.86f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (compText != null) {
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                color = if ((comparison ?: 0.0) >= 0) MintSecondary.copy(alpha = 0.34f) else CrimsonError.copy(alpha = 0.34f),
+                                shape = RoundedCornerShape(999.dp),
+                            ) {
+                                Text(
+                                    text = compText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = money(metrics.netSales),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (compText != null) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = if (isFa) "$compText نسبت به دوره قبل" else "$compText vs previous period",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.72f),
+                        )
+                    }
+                }
+                Column {
+                    Spacer(Modifier.height(14.dp))
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.16f))
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        HeroMiniStat(
+                            label = strings.grossSales,
+                            value = money(metrics.grossSales),
+                        )
+                        HeroMiniStat(
+                            label = strings.ordersCount,
+                            value = num(metrics.ordersCount),
+                        )
+                        HeroMiniStat(
+                            label = strings.avgOrderValue,
+                            value = money(metrics.averageOrderValue),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FinancialBreakdownCard(
+    metrics: com.example.domain.model.DashboardMetrics,
+    isFa: Boolean,
+    strings: com.example.core.localization.AppStrings,
+    money: (java.math.BigDecimal) -> String,
+    onNavigateReports: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    WooCard(modifier = modifier) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            SectionHeader(
+                title = if (isFa) "تفکیک دقیق مالی" else "Financial Breakdown",
+                actionText = strings.moreReports,
+                onActionClick = onNavigateReports,
+            )
+            Spacer(Modifier.height(6.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                FinancialRow(strings.grossSales, money(metrics.grossSales), MaterialTheme.colorScheme.onSurface)
+                FinancialRow(strings.netSales, money(metrics.netSales), StatusCompleted)
+                FinancialRow(strings.tax, money(metrics.taxTotal), MaterialTheme.colorScheme.onSurfaceVariant)
+                FinancialRow(strings.shipping, money(metrics.shippingTotal), MaterialTheme.colorScheme.onSurfaceVariant)
+                FinancialRow(strings.discount, money(metrics.discountTotal), AmberTertiary)
+                FinancialRow(strings.refunds, money(metrics.refundsTotal), CrimsonError)
+            }
+        }
     }
 }
 

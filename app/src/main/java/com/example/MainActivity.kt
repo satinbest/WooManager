@@ -4,14 +4,20 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -280,32 +286,85 @@ private fun WooMainShell(
     val topLevelRoutes = remember(tabs) { tabs.map { it.route }.toSet() }
     val showChrome = currentRoute in topLevelRoutes
 
+    val activeStore by viewModel.activeStore.collectAsStateWithLifecycle()
+    val calmEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
 
         Row(modifier = Modifier.fillMaxSize()) {
             if (useRail && showChrome) {
                 NavigationRail(
-                    modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start)),
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    header = {
+                        Column(
+                            modifier = Modifier.padding(top = 10.dp, bottom = 14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            com.example.core.designsystem.StoreFaviconAvatar(
+                                faviconUrl = activeStore?.faviconUrl.orEmpty(),
+                                contentDescription = activeStore?.name ?: strings.appName,
+                                size = 40.dp,
+                            )
+                        }
+                    },
+                    modifier = Modifier.windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start),
+                    ),
                 ) {
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(6.dp))
                     tabs.forEach { tab ->
                         val selected = currentRoute == tab.route
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (selected) 1.08f else 0.96f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessLow,
+                            ),
+                            label = "rail_icon_scale_${tab.route}",
+                        )
                         NavigationRailItem(
                             selected = selected,
                             onClick = {
-                                navController.navigate(tab.route) {
-                                    popUpTo(WooRoutes.DASHBOARD) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
+                                if (!selected) {
+                                    navController.navigate(tab.route) {
+                                        popUpTo(WooRoutes.DASHBOARD) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
                                 }
                             },
-                            icon = { Icon(if (selected) tab.selectedIcon else tab.unselectedIcon, contentDescription = tab.label) },
-                            label = { Text(tab.label, maxLines = 1) },
-                            modifier = Modifier.testTag(tab.testTag),
+                            icon = {
+                                Icon(
+                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = tab.label,
+                                    modifier = Modifier.scale(iconScale),
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = tab.label,
+                                    maxLines = 1,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            },
+                            colors = NavigationRailItemDefaults.colors(
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                            modifier = Modifier
+                                .padding(vertical = 4.dp)
+                                .testTag(tab.testTag),
                         )
                     }
                 }
+                VerticalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                )
             }
 
             Scaffold(
@@ -314,19 +373,38 @@ private fun WooMainShell(
                 contentWindowInsets = WindowInsets.safeDrawing,
                 bottomBar = {
                     if (!useRail && showChrome) {
-                        NavigationBar {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 0.dp,
+                        ) {
                             tabs.forEach { tab ->
                                 val selected = currentRoute == tab.route
+                                val iconScale by animateFloatAsState(
+                                    targetValue = if (selected) 1.08f else 0.96f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessLow,
+                                    ),
+                                    label = "bar_icon_scale_${tab.route}",
+                                )
                                 NavigationBarItem(
                                     selected = selected,
                                     onClick = {
-                                        navController.navigate(tab.route) {
-                                            popUpTo(WooRoutes.DASHBOARD) { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
+                                        if (!selected) {
+                                            navController.navigate(tab.route) {
+                                                popUpTo(WooRoutes.DASHBOARD) { saveState = true }
+                                                launchSingleTop = true
+                                                restoreState = true
+                                            }
                                         }
                                     },
-                                    icon = { Icon(if (selected) tab.selectedIcon else tab.unselectedIcon, contentDescription = tab.label) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tab.label,
+                                            modifier = Modifier.scale(iconScale),
+                                        )
+                                    },
                                     label = { Text(tab.label, maxLines = 1) },
                                     modifier = Modifier.testTag(tab.testTag),
                                 )
@@ -341,20 +419,34 @@ private fun WooMainShell(
                     startDestination = WooRoutes.DASHBOARD,
                     modifier = Modifier.fillMaxSize().padding(innerPadding),
                     enterTransition = {
-                        fadeIn(tween(260, easing = FastOutSlowInEasing)) +
-                            slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 12 * dir }
+                        val isTabSwitch = initialState.destination.route in topLevelRoutes &&
+                            targetState.destination.route in topLevelRoutes
+                        if (isTabSwitch) {
+                            fadeIn(tween(420, easing = calmEase)) +
+                                scaleIn(initialScale = 0.985f, animationSpec = tween(420, easing = calmEase))
+                        } else {
+                            fadeIn(tween(380, easing = calmEase)) +
+                                slideInHorizontally(tween(400, easing = calmEase)) { it / 18 * dir }
+                        }
                     },
                     exitTransition = {
-                        fadeOut(tween(180)) +
-                            slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 16 * dir }
+                        val isTabSwitch = initialState.destination.route in topLevelRoutes &&
+                            targetState.destination.route in topLevelRoutes
+                        if (isTabSwitch) {
+                            fadeOut(tween(260, easing = calmEase)) +
+                                scaleOut(targetScale = 0.99f, animationSpec = tween(260, easing = calmEase))
+                        } else {
+                            fadeOut(tween(280, easing = calmEase)) +
+                                slideOutHorizontally(tween(360, easing = calmEase)) { -it / 24 * dir }
+                        }
                     },
                     popEnterTransition = {
-                        fadeIn(tween(240, easing = FastOutSlowInEasing)) +
-                            slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 12 * dir }
+                        fadeIn(tween(380, easing = calmEase)) +
+                            slideInHorizontally(tween(400, easing = calmEase)) { -it / 18 * dir }
                     },
                     popExitTransition = {
-                        fadeOut(tween(180)) +
-                            slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 14 * dir }
+                        fadeOut(tween(260, easing = calmEase)) +
+                            slideOutHorizontally(tween(360, easing = calmEase)) { it / 20 * dir }
                     },
                 ) {
                     composable(WooRoutes.DASHBOARD) {

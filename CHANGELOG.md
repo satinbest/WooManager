@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.5 (2026-12-23)
+- Redesigned **tablet Dashboard** layout: lowered content-pane breakpoint to `540.dp` (fixing portrait tablets after the NavigationRail), paired the layered ambient-glow **Hero Revenue card** side-by-side with **Financial Breakdown**, paired **Sales Trend** and **Order Status Donut** charts above the fold, kept Today/Yesterday/Week/Month cleanly balanced (4-col on landscape tablets, crisp 2×2 on portrait tablets/phones so Persian currency values never truncate), and fixed the BiDi header status subtitle.
+- Upgraded **NavigationRail** with store brand avatar header, soft primary pill indicators, subtle vertical divider, and spring-animated tab icons.
+- Introduced **calm, silky transitions** between tabs and screens (`CubicBezierEasing(0.22, 1, 0.36, 1)` cross-fades with gentle scale/drift), smooth `AnimatedContent` crossfades when switching Dashboard date ranges, and gentler chart reveal animations.
+- Bumped `versionCode = 6` / `versionName = "1.0.5"`.
+
 ## 1.0.4 (2026-12-23)
 - Added full **tablet and wide-screen responsive layouts** across all screens: canonical **List-Detail split pane** on Customers (`MEDIUM` 2-column grid, `EXPANDED` live side-by-side profile & order history), 2–3 column grids on Products, 2-column grid on Orders, 2-column split on Order Detail, 4-column KPI strips and side-by-side charts on Dashboard & Reports, side-by-side controls and PDF preview in `InvoicePreviewDialog`, and centered comfortable max widths on Settings, Invoice Builder, Stores, Inventory, Coupons, Categories, Reviews, and About.
 - Fixed **Customers screen showing `0 تومان`** for total spent by introducing `CustomerSpendEnricher`, which derives accurate net spend and order counts from cached/snapshot orders matching customer ID, email, or normalized Iranian phone number (`+98`/`0098`/`09xx` & Persian digits), excluding cancelled/failed/trash orders and subtracting refunds, plus a Guest Buyers summary.
