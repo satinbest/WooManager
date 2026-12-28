@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -38,7 +39,10 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavController
 import androidx.navigation.NavType
 import androidx.navigation.compose.*
 import androidx.navigation.navArgument
@@ -53,6 +57,8 @@ import com.example.feature.coupons.CouponsScreen
 import com.example.feature.customers.CustomersScreen
 import com.example.feature.dashboard.DashboardScreen
 import com.example.feature.inventory.InventoryScreen
+import com.example.feature.notifications.NotificationRouter
+import com.example.feature.notifications.NotificationTarget
 import com.example.feature.orders.OrderDetailScreen
 import com.example.feature.orders.OrdersScreen
 import com.example.feature.products.ProductEditorScreen
@@ -77,6 +83,7 @@ object WooRoutes {
     const val CATEGORIES = "categories"
     const val REVIEWS = "reviews"
     const val STORES = "stores"
+    const val STORE_HEALTH = "stores/health/{storeId}"
     const val SETTINGS = "settings"
     const val INVOICE_SETTINGS = "settings/invoice"
     const val ABOUT = "about"
@@ -91,19 +98,51 @@ private data class BottomNavTab(
 )
 
 class MainActivity : FragmentActivity() {
+    private var appViewModelRef: WooAppViewModel? = null
+    private var initialPendingTarget: NotificationTarget? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val app = application as WooManagerApp
 
+        // Parse notification intent on cold start / process recreation and clear extras so rotation won't replay it.
+        if (savedInstanceState == null) {
+            initialPendingTarget = NotificationRouter.parseIntent(intent)
+            if (initialPendingTarget != null) {
+                NotificationRouter.clearIntentExtras(intent)
+            }
+        } else {
+            // Even on recreation, guard against unconsumed notification extras sticking around.
+            val parsed = NotificationRouter.parseIntent(intent)
+            if (parsed != null) {
+                initialPendingTarget = parsed
+                NotificationRouter.clearIntentExtras(intent)
+            }
+        }
+
         setContent {
             val viewModel: WooAppViewModel = viewModel(
                 factory = object : ViewModelProvider.Factory {
                     @Suppress("UNCHECKED_CAST")
-                    override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                        WooAppViewModel(app.container) as T
+                    override fun <T : ViewModel> create(
+                        modelClass: Class<T>,
+                        extras: CreationExtras,
+                    ): T = WooAppViewModel(
+                        container = app.container,
+                        savedStateHandle = extras.createSavedStateHandle(),
+                    ) as T
                 },
             )
+            SideEffect {
+                appViewModelRef = viewModel
+            }
+            LaunchedEffect(Unit) {
+                initialPendingTarget?.let { target ->
+                    viewModel.enqueueNotificationTarget(target)
+                    initialPendingTarget = null
+                }
+            }
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             val isSettingsLoaded by viewModel.isSettingsLoaded.collectAsStateWithLifecycle()
             val stores by viewModel.stores.collectAsStateWithLifecycle()
@@ -249,6 +288,45 @@ class MainActivity : FragmentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val parsed = NotificationRouter.parseIntent(intent) ?: return
+        NotificationRouter.clearIntentExtras(intent)
+        val vm = appViewModelRef
+        if (vm != null) {
+            vm.enqueueNotificationTarget(parsed)
+        } else {
+            initialPendingTarget = parsed
+        }
+    }
+}
+
+private fun NavController.navigateSingleTopSafe(route: String) {
+    if (currentDestination?.route == route) return
+    navigate(route) {
+        launchSingleTop = true
+    }
+}
+
+private fun NavController.navigateDetailSafe(routePattern: String, concreteRoute: String, argKey: String, argValue: Long) {
+    val entry = currentBackStackEntry
+    if (entry?.destination?.route == routePattern && entry.arguments?.getLong(argKey) == argValue) {
+        return
+    }
+    navigate(concreteRoute) {
+        launchSingleTop = true
+    }
+}
+
+private fun NavController.navigateTabSafe(route: String) {
+    if (currentDestination?.route == route) return
+    navigate(route) {
+        popUpTo(WooRoutes.DASHBOARD) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
 }
 
 @Composable
@@ -287,7 +365,61 @@ private fun WooMainShell(
     val showChrome = currentRoute in topLevelRoutes
 
     val activeStore by viewModel.activeStore.collectAsStateWithLifecycle()
+    val stores by viewModel.stores.collectAsStateWithLifecycle()
+    val pendingTarget by viewModel.pendingNotificationTarget.collectAsStateWithLifecycle()
     val calmEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+
+    // Consume validated notification deep-link destinations strictly AFTER authentication succeeds.
+    LaunchedEffect(pendingTarget, stores, activeStore?.id) {
+        val target = pendingTarget ?: return@LaunchedEffect
+        val targetStore = stores.firstOrNull { it.id == target.storeId }
+        if (targetStore == null) {
+            viewModel.consumeNotificationTarget(target.eventId)
+            viewModel.emitMessage(
+                if (isRtl) "فروشگاه مربوط به این اعلان حذف شده یا در دسترس نیست."
+                else "The store for this notification is no longer available."
+            )
+            return@LaunchedEffect
+        }
+
+        if (activeStore?.id != targetStore.id) {
+            viewModel.selectActiveStore(targetStore.id, silent = true)
+            // Wait until activeStore updates before navigating into the store-scoped screen.
+            return@LaunchedEffect
+        }
+
+        // Build a logical back stack rooted at Dashboard → section tab → detail screen.
+        when (target) {
+            is NotificationTarget.OrderDetail -> {
+                navController.navigate(WooRoutes.ORDERS) {
+                    popUpTo(WooRoutes.DASHBOARD) { saveState = false }
+                    launchSingleTop = true
+                }
+                navController.navigate("orders/${target.orderId}") {
+                    launchSingleTop = true
+                }
+            }
+            is NotificationTarget.ProductDetail -> {
+                navController.navigate(WooRoutes.PRODUCTS) {
+                    popUpTo(WooRoutes.DASHBOARD) { saveState = false }
+                    launchSingleTop = true
+                }
+                navController.navigate("products/edit/${target.productId}") {
+                    launchSingleTop = true
+                }
+            }
+            is NotificationTarget.ProductReview -> {
+                navController.navigate(WooRoutes.MORE) {
+                    popUpTo(WooRoutes.DASHBOARD) { saveState = false }
+                    launchSingleTop = true
+                }
+                navController.navigate(WooRoutes.REVIEWS) {
+                    launchSingleTop = true
+                }
+            }
+        }
+        viewModel.consumeNotificationTarget(target.eventId)
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
@@ -327,11 +459,7 @@ private fun WooMainShell(
                             selected = selected,
                             onClick = {
                                 if (!selected) {
-                                    navController.navigate(tab.route) {
-                                        popUpTo(WooRoutes.DASHBOARD) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
+                                    navController.navigateTabSafe(tab.route)
                                 }
                             },
                             icon = {
@@ -391,11 +519,7 @@ private fun WooMainShell(
                                     selected = selected,
                                     onClick = {
                                         if (!selected) {
-                                            navController.navigate(tab.route) {
-                                                popUpTo(WooRoutes.DASHBOARD) { saveState = true }
-                                                launchSingleTop = true
-                                                restoreState = true
-                                            }
+                                            navController.navigateTabSafe(tab.route)
                                         }
                                     },
                                     icon = {
@@ -452,17 +576,21 @@ private fun WooMainShell(
                     composable(WooRoutes.DASHBOARD) {
                         DashboardScreen(
                             viewModel = viewModel,
-                            onOpenOrder = { id -> navController.navigate("orders/$id") },
-                            onNavigateOrders = { navController.navigate(WooRoutes.ORDERS) },
-                            onNavigateInventory = { navController.navigate(WooRoutes.INVENTORY) },
-                            onNavigateStores = { navController.navigate(WooRoutes.STORES) },
-                            onNavigateReports = { navController.navigate(WooRoutes.REPORTS) },
+                            onOpenOrder = { id ->
+                                navController.navigateDetailSafe(WooRoutes.ORDER_DETAIL, "orders/$id", "orderId", id)
+                            },
+                            onNavigateOrders = { navController.navigateTabSafe(WooRoutes.ORDERS) },
+                            onNavigateInventory = { navController.navigateSingleTopSafe(WooRoutes.INVENTORY) },
+                            onNavigateStores = { navController.navigateSingleTopSafe(WooRoutes.STORES) },
+                            onNavigateReports = { navController.navigateSingleTopSafe(WooRoutes.REPORTS) },
                         )
                     }
                     composable(WooRoutes.ORDERS) {
                         OrdersScreen(
                             viewModel = viewModel,
-                            onOpenOrder = { id -> navController.navigate("orders/$id") },
+                            onOpenOrder = { id ->
+                                navController.navigateDetailSafe(WooRoutes.ORDER_DETAIL, "orders/$id", "orderId", id)
+                            },
                         )
                     }
                     composable(
@@ -473,14 +601,22 @@ private fun WooMainShell(
                         OrderDetailScreen(
                             orderId = id,
                             viewModel = viewModel,
-                            onBack = { navController.popBackStack() },
+                            onBack = {
+                                if (!navController.popBackStack()) {
+                                    navController.navigateTabSafe(WooRoutes.ORDERS)
+                                }
+                            },
                         )
                     }
                     composable(WooRoutes.PRODUCTS) {
                         ProductsScreen(
                             viewModel = viewModel,
-                            onOpenProduct = { id -> navController.navigate("products/edit/$id") },
-                            onCreateProduct = { navController.navigate("products/edit/0") },
+                            onOpenProduct = { id ->
+                                navController.navigateDetailSafe(WooRoutes.PRODUCT_EDITOR, "products/edit/$id", "productId", id)
+                            },
+                            onCreateProduct = {
+                                navController.navigateDetailSafe(WooRoutes.PRODUCT_EDITOR, "products/edit/0", "productId", 0L)
+                            },
                         )
                     }
                     composable(
@@ -491,26 +627,32 @@ private fun WooMainShell(
                         ProductEditorScreen(
                             productId = id,
                             viewModel = viewModel,
-                            onBack = { navController.popBackStack() },
+                            onBack = {
+                                if (!navController.popBackStack()) {
+                                    navController.navigateTabSafe(WooRoutes.PRODUCTS)
+                                }
+                            },
                         )
                     }
                     composable(WooRoutes.CUSTOMERS) {
                         CustomersScreen(
                             viewModel = viewModel,
-                            onOpenOrder = { id -> navController.navigate("orders/$id") },
+                            onOpenOrder = { id ->
+                                navController.navigateDetailSafe(WooRoutes.ORDER_DETAIL, "orders/$id", "orderId", id)
+                            },
                         )
                     }
                     composable(WooRoutes.MORE) {
                         MoreMenuScreen(
                             viewModel = viewModel,
-                            onOpenReports = { navController.navigate(WooRoutes.REPORTS) },
-                            onOpenInventory = { navController.navigate(WooRoutes.INVENTORY) },
-                            onOpenCoupons = { navController.navigate(WooRoutes.COUPONS) },
-                            onOpenCategories = { navController.navigate(WooRoutes.CATEGORIES) },
-                            onOpenReviews = { navController.navigate(WooRoutes.REVIEWS) },
-                            onOpenStores = { navController.navigate(WooRoutes.STORES) },
-                            onOpenSettings = { navController.navigate(WooRoutes.SETTINGS) },
-                            onOpenAbout = { navController.navigate(WooRoutes.ABOUT) },
+                            onOpenReports = { navController.navigateSingleTopSafe(WooRoutes.REPORTS) },
+                            onOpenInventory = { navController.navigateSingleTopSafe(WooRoutes.INVENTORY) },
+                            onOpenCoupons = { navController.navigateSingleTopSafe(WooRoutes.COUPONS) },
+                            onOpenCategories = { navController.navigateSingleTopSafe(WooRoutes.CATEGORIES) },
+                            onOpenReviews = { navController.navigateSingleTopSafe(WooRoutes.REVIEWS) },
+                            onOpenStores = { navController.navigateSingleTopSafe(WooRoutes.STORES) },
+                            onOpenSettings = { navController.navigateSingleTopSafe(WooRoutes.SETTINGS) },
+                            onOpenAbout = { navController.navigateSingleTopSafe(WooRoutes.ABOUT) },
                         )
                     }
                     composable(WooRoutes.INVENTORY) { InventoryScreen(viewModel, onBack = { navController.popBackStack() }) }
@@ -521,8 +663,20 @@ private fun WooMainShell(
                     composable(WooRoutes.STORES) {
                         ManageStoresScreen(
                             viewModel = viewModel,
-                            onAddStore = { navController.navigate(WooRoutes.CONNECT) },
-                            onEditStore = { navController.navigate(WooRoutes.CONNECT) },
+                            onAddStore = { navController.navigateSingleTopSafe(WooRoutes.CONNECT) },
+                            onEditStore = { navController.navigateSingleTopSafe(WooRoutes.CONNECT) },
+                            onOpenHealth = { id -> navController.navigateSingleTopSafe("stores/health/$id") },
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable(
+                        route = WooRoutes.STORE_HEALTH,
+                        arguments = listOf(navArgument("storeId") { type = NavType.StringType }),
+                    ) { entry ->
+                        val sid = entry.arguments?.getString("storeId")
+                        StoreHealthScreen(
+                            storeId = sid,
+                            viewModel = viewModel,
                             onBack = { navController.popBackStack() },
                         )
                     }
@@ -537,7 +691,8 @@ private fun WooMainShell(
                         SettingsScreen(
                             viewModel = viewModel,
                             onBack = { navController.popBackStack() },
-                            onOpenInvoiceSettings = { navController.navigate(WooRoutes.INVOICE_SETTINGS) },
+                            onOpenInvoiceSettings = { navController.navigateSingleTopSafe(WooRoutes.INVOICE_SETTINGS) },
+                            onOpenStoreHealth = { id -> navController.navigateSingleTopSafe("stores/health/$id") },
                         )
                     }
                     composable(WooRoutes.INVOICE_SETTINGS) {

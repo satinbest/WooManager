@@ -36,6 +36,7 @@ class WooRepository(
     private val cacheDao: WooCacheDao,
     private val credentialStore: StoreCredentialStore,
     private val networkMonitor: NetworkMonitor,
+    private val healthStore: com.example.core.network.StoreHealthStore? = null,
 ) {
     private val orderAdapter = WooNetworkFactory.moshi.adapter(OrderDto::class.java)
     private val productAdapter = WooNetworkFactory.moshi.adapter(ProductDto::class.java)
@@ -165,6 +166,118 @@ class WooRepository(
         AppResult.Success(verified)
     }
 
+    /**
+     * Lightweight, authenticated, strictly read-only connection health check.
+     * NEVER modifies orders, products, prices, stock, customers, or store settings.
+     * NEVER treats read success as proof of write permissions.
+     */
+    suspend fun runHealthCheck(
+        store: StoreConnection,
+        apiOverride: WooCommerceApi? = null,
+        onlineOverride: Boolean? = null,
+    ): com.example.core.network.StoreHealthSnapshot = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val existing = healthStore?.get(store.id) ?: com.example.core.network.StoreHealthSnapshot(storeId = store.id)
+        val online = onlineOverride ?: networkMonitor.isOnlineNow()
+
+        if (!online) {
+            val offlineSnapshot = existing.copy(
+                storeId = store.id,
+                status = com.example.core.network.ConnectionHealthStatus.OFFLINE,
+                internetAvailable = false,
+                apiAvailable = com.example.core.network.CheckState.UNKNOWN,
+                authStatus = com.example.core.network.AuthCheckState.UNKNOWN,
+                permissionStatus = com.example.core.network.PermissionCheckState.UNKNOWN,
+                responseTimeMs = null,
+                lastHttpCode = null,
+                errorCategory = com.example.core.network.HealthErrorCategory.NO_INTERNET,
+                sanitizedErrorFa = "دستگاه به اینترنت متصل نیست.",
+                sanitizedErrorEn = "Device is offline.",
+                hintFa = "اتصال وای‌فای یا اینترنت همراه را بررسی کنید.",
+                hintEn = "Check your Wi-Fi or mobile data connection.",
+                checkedAt = now,
+            )
+            healthStore?.save(offlineSnapshot)
+            return@withContext offlineSnapshot
+        }
+
+        val api = apiOverride ?: apiFor(store)
+        val startNanos = System.nanoTime()
+        val probe = safeGetCall(maxRetries = 0) { api.getProducts(page = 1, perPage = 1) }
+        val elapsedMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(0L)
+
+        when (probe) {
+            is AppResult.Error -> {
+                val c = com.example.core.network.ErrorClassifier.classify(probe.error, store.baseUrl)
+                val snap = existing.copy(
+                    storeId = store.id,
+                    status = c.status,
+                    internetAvailable = if (c.category == com.example.core.network.HealthErrorCategory.NO_INTERNET) false else true,
+                    apiAvailable = c.apiState,
+                    authStatus = c.authState,
+                    permissionStatus = c.permissionState,
+                    responseTimeMs = elapsedMs,
+                    lastHttpCode = c.httpCode,
+                    errorCategory = c.category,
+                    sanitizedErrorFa = c.messageFa,
+                    sanitizedErrorEn = c.messageEn,
+                    hintFa = c.hintFa,
+                    hintEn = c.hintEn,
+                    checkedAt = now,
+                )
+                healthStore?.save(snap)
+                snap
+            }
+            is AppResult.Success -> {
+                // Primary read-only endpoint succeeded; optionally inspect general settings read-only.
+                var status = com.example.core.network.ConnectionHealthStatus.HEALTHY
+                var permState = com.example.core.network.PermissionCheckState.READ_VERIFIED_WRITE_UNTESTED
+                var errorCat = com.example.core.network.HealthErrorCategory.NONE
+                var httpCode: Int? = 200
+                var errFa = ""
+                var errEn = ""
+                var hintFa = "دسترسی خواندن API تأیید شد. مجوز نوشتن در این بررسی تست نمی‌شود تا هیچ داده‌ای در فروشگاه تغییر نکند."
+                var hintEn = "Read access to the REST API succeeded. Write permissions are intentionally not tested to avoid modifying store data."
+
+                when (val settingsRes = safeGetCall(maxRetries = 0) { api.getGeneralSettings() }) {
+                    is AppResult.Success -> Unit
+                    is AppResult.Error -> {
+                        if (settingsRes.error.httpCode == 403) {
+                            status = com.example.core.network.ConnectionHealthStatus.LIMITED
+                            permState = com.example.core.network.PermissionCheckState.READ_RESTRICTED
+                            errorCat = com.example.core.network.HealthErrorCategory.HTTP_403_FORBIDDEN_OR_FIREWALL
+                            httpCode = 403
+                            errFa = "خواندن محصولات موفق بود، اما دسترسی به تنظیمات عمومی رد شد (۴۰۳)."
+                            errEn = "Products read succeeded, but access to general settings was forbidden (HTTP 403)."
+                            hintFa = "ممکن است مجوز کلید API محدود باشد یا فایروال سرور مسیر settings/general را مسدود کرده باشد."
+                            hintEn = "Your API key may have limited permissions or a server firewall may block settings/general."
+                        }
+                    }
+                }
+
+                val snap = existing.copy(
+                    storeId = store.id,
+                    status = status,
+                    internetAvailable = true,
+                    apiAvailable = com.example.core.network.CheckState.AVAILABLE,
+                    authStatus = com.example.core.network.AuthCheckState.AUTHENTICATED,
+                    permissionStatus = permState,
+                    responseTimeMs = elapsedMs,
+                    lastApiSuccessAt = now,
+                    lastHttpCode = httpCode,
+                    errorCategory = errorCat,
+                    sanitizedErrorFa = errFa,
+                    sanitizedErrorEn = errEn,
+                    hintFa = hintFa,
+                    hintEn = hintEn,
+                    checkedAt = now,
+                )
+                healthStore?.save(snap)
+                snap
+            }
+        }
+    }
+
     suspend fun refreshStoreFavicon(store: StoreConnection): String = withContext(Dispatchers.IO) {
         if (!networkMonitor.isOnlineNow()) return@withContext store.faviconUrl
         val found = runCatching {
@@ -286,6 +399,7 @@ class WooRepository(
             fetchedAtMs = now,
         )
         credentialStore.updateLastSync(store.id, now)
+        healthStore?.recordSyncSuccess(store.id, now)
 
         AppResult.Success(
             AnalyticsCalculator.computeDashboard(
@@ -386,12 +500,19 @@ class WooRepository(
 
     suspend fun getOrder(store: StoreConnection, id: Long): AppResult<Order> = withContext(Dispatchers.IO) {
         if (!networkMonitor.isOnlineNow()) {
-            val cached = getCachedOrders(store.id).firstOrNull { it.id == id }
+            val cached = getCachedOrder(store.id, id)
             return@withContext if (cached != null) AppResult.Success(cached) else AppResult.Error(AppError.NoInternet())
         }
         when (val res = safeGetCall { apiFor(store).getOrder(id) }) {
-            is AppResult.Success -> AppResult.Success(res.data.toDomain())
-            is AppResult.Error -> res
+            is AppResult.Success -> {
+                cacheOrders(store.id, listOf(res.data))
+                healthStore?.recordApiSuccess(store.id)
+                AppResult.Success(res.data.toDomain())
+            }
+            is AppResult.Error -> {
+                healthStore?.recordSyncFailure(store.id, res.error, store.baseUrl)
+                res
+            }
         }
     }
 
@@ -557,11 +678,15 @@ class WooRepository(
     suspend fun getProduct(store: StoreConnection, id: Long): AppResult<Product> =
         withContext(Dispatchers.IO) {
             if (!networkMonitor.isOnlineNow()) {
-                val cached = getCachedProducts(store.id).firstOrNull { it.id == id }
+                val cached = getCachedProduct(store.id, id)
                 return@withContext if (cached != null) AppResult.Success(cached) else AppResult.Error(AppError.NoInternet())
             }
             when (val res = safeGetCall { apiFor(store).getProduct(id) }) {
-                is AppResult.Success -> AppResult.Success(res.data.toDomain())
+                is AppResult.Success -> {
+                    cacheProducts(store.id, listOf(res.data))
+                    healthStore?.recordApiSuccess(store.id)
+                    AppResult.Success(res.data.toDomain())
+                }
                 is AppResult.Error -> res
             }
         }
@@ -856,11 +981,22 @@ class WooRepository(
     suspend fun clearStoreCache(storeId: String) = withContext(Dispatchers.IO) {
         snapshots.remove(storeId)
         WooNetworkFactory.clearApiCache()
+        healthStore?.delete(storeId)
         cacheDao.clearOrders(storeId)
         cacheDao.clearProducts(storeId)
         cacheDao.clearCustomers(storeId)
         cacheDao.clearReports(storeId)
         cacheDao.clearNotified(storeId)
+    }
+
+    suspend fun getCachedOrder(storeId: String, orderId: Long): Order? = withContext(Dispatchers.IO) {
+        snapshots[storeId]?.orders?.firstOrNull { it.id == orderId }
+            ?: getCachedOrders(storeId).firstOrNull { it.id == orderId }
+    }
+
+    suspend fun getCachedProduct(storeId: String, productId: Long): Product? = withContext(Dispatchers.IO) {
+        snapshots[storeId]?.products?.firstOrNull { it.id == productId }
+            ?: getCachedProducts(storeId).firstOrNull { it.id == productId }
     }
 
     suspend fun getCachedOrders(storeId: String): List<Order> = withContext(Dispatchers.IO) {

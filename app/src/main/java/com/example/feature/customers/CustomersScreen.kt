@@ -162,7 +162,24 @@ fun CustomersScreen(
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth().testTag("customers_search_input"),
                         )
-                        if (!isOnline) OfflineBanner(lastSyncLabel = null)
+                        val lastCustLabel = remember(state.lastUpdatedAt, settings.calendarType, settings.language) {
+                            if (state.lastUpdatedAt > 0L) {
+                                JalaliCalendar.formatTimestamp(
+                                    state.lastUpdatedAt,
+                                    calendarType = settings.calendarType,
+                                    language = settings.language,
+                                )
+                            } else null
+                        }
+                        if (!isOnline) {
+                            OfflineBanner(lastSyncLabel = lastCustLabel)
+                        } else if (!lastCustLabel.isNullOrBlank()) {
+                            Text(
+                                text = if (isFa) "آخرین بروزرسانی: $lastCustLabel" else "Updated: $lastCustLabel",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
 
                     when {

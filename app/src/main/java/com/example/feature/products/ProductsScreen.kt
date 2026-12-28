@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -59,6 +60,7 @@ fun ProductsScreen(
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isFa = settings.language == AppLanguage.FA
     val currency = store?.currencyCode ?: "IRR"
+    val productsListState = rememberLazyListState()
 
     LaunchedEffect(store?.id) {
         viewModel.ensureCategoriesLoaded()
@@ -170,7 +172,24 @@ fun ProductsScreen(
                         }
                     }
 
-                    if (!isOnline) OfflineBanner(lastSyncLabel = null)
+                    val lastProductsLabel = remember(state.lastUpdatedAt, settings.calendarType, settings.language) {
+                        if (state.lastUpdatedAt > 0L) {
+                            com.example.core.localization.JalaliCalendar.formatTimestamp(
+                                state.lastUpdatedAt,
+                                calendarType = settings.calendarType,
+                                language = settings.language,
+                            )
+                        } else null
+                    }
+                    if (!isOnline) {
+                        OfflineBanner(lastSyncLabel = lastProductsLabel)
+                    } else if (!lastProductsLabel.isNullOrBlank()) {
+                        Text(
+                            text = if (isFa) "آخرین بروزرسانی: $lastProductsLabel" else "Updated: $lastProductsLabel",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
 
                 when {
@@ -205,6 +224,7 @@ fun ProductsScreen(
                                 else -> 1
                             }
                             LazyColumn(
+                                state = productsListState,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .widthIn(max = 1280.dp)
@@ -406,6 +426,9 @@ fun ProductEditorScreen(
     val isNew = productId == null || productId == 0L
 
     var isLoading by remember { mutableStateOf(!isNew) }
+    var loadError by remember { mutableStateOf<com.example.core.common.AppError?>(null) }
+    var loadedSuccessfully by remember { mutableStateOf(isNew) }
+    var retryToken by remember { mutableIntStateOf(0) }
     var isSaving by remember { mutableStateOf(false) }
     var isUploadingMedia by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -489,37 +512,48 @@ fun ProductEditorScreen(
         }
     }
 
-    LaunchedEffect(productId, store?.id) {
+    LaunchedEffect(productId, store?.id, retryToken) {
         val active = store ?: return@LaunchedEffect
         if (!isNew && productId != null) {
+            loadError = null
             isLoading = true
+            fun applyProduct(p: Product) {
+                name = p.name
+                type = p.type
+                status = p.status
+                regularPrice = p.regularPrice
+                salePrice = p.salePrice
+                saleFrom = p.dateOnSaleFrom.orEmpty()
+                saleTo = p.dateOnSaleTo.orEmpty()
+                sku = p.sku
+                manageStock = p.manageStock
+                stockQty = p.stockQuantity?.toString().orEmpty()
+                stockStatus = p.stockStatus
+                backorders = p.backorders
+                shortDesc = p.shortDescription
+                desc = p.description
+                weight = p.weight
+                length = p.length
+                width = p.width
+                height = p.height
+                virtual = p.virtual
+                downloadable = p.downloadable
+                externalUrl = p.externalUrl
+                buttonText = p.buttonText
+                selectedCategoryIds = p.categories.map { it.id }.toSet()
+                images = p.images
+                loadedSuccessfully = true
+            }
+            // Show cached product immediately when arriving from a notification deep link or offline.
+            viewModel.container.repository.getCachedProduct(active.id, productId)?.let { cached ->
+                applyProduct(cached)
+                isLoading = false
+            }
             when (val res = viewModel.container.repository.getProduct(active, productId)) {
                 is AppResult.Success -> {
                     val p = res.data
-                    name = p.name
-                    type = p.type
-                    status = p.status
-                    regularPrice = p.regularPrice
-                    salePrice = p.salePrice
-                    saleFrom = p.dateOnSaleFrom.orEmpty()
-                    saleTo = p.dateOnSaleTo.orEmpty()
-                    sku = p.sku
-                    manageStock = p.manageStock
-                    stockQty = p.stockQuantity?.toString().orEmpty()
-                    stockStatus = p.stockStatus
-                    backorders = p.backorders
-                    shortDesc = p.shortDescription
-                    desc = p.description
-                    weight = p.weight
-                    length = p.length
-                    width = p.width
-                    height = p.height
-                    virtual = p.virtual
-                    downloadable = p.downloadable
-                    externalUrl = p.externalUrl
-                    buttonText = p.buttonText
-                    selectedCategoryIds = p.categories.map { it.id }.toSet()
-                    images = p.images
+                    applyProduct(p)
+                    loadError = null
                     if (p.type == "variable") {
                         when (val varRes = viewModel.container.repository.getVariations(active, p.id)) {
                             is AppResult.Success -> variations = varRes.data
@@ -527,7 +561,12 @@ fun ProductEditorScreen(
                         }
                     }
                 }
-                is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
+                is AppResult.Error -> {
+                    loadError = res.error
+                    if (!loadedSuccessfully) {
+                        viewModel.emitMessage(res.error.message(settings.language))
+                    }
+                }
             }
             isLoading = false
         }
@@ -561,6 +600,22 @@ fun ProductEditorScreen(
         if (isLoading) {
             Column(modifier = Modifier.padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 repeat(4) { SkeletonBox(heightDp = 90) }
+            }
+            return@Scaffold
+        }
+        if (!isNew && !loadedSuccessfully && loadError != null) {
+            val err = loadError!!
+            Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                ErrorStateView(
+                    title = if (err.httpCode == 404) {
+                        if (isFa) "محصول حذف شده یا یافت نشد" else "Product deleted or not found"
+                    } else {
+                        if (isFa) "خطا در بارگذاری محصول" else "Failed to load product"
+                    },
+                    message = err.message(settings.language),
+                    hint = err.hint(settings.language),
+                    onRetry = { retryToken++ },
+                )
             }
             return@Scaffold
         }

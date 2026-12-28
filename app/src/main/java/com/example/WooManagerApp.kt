@@ -17,16 +17,18 @@ class AppContainer(application: Application) {
     val preferences = AppPreferences(application)
     val credentialStore = StoreCredentialStore(application)
     val networkMonitor = NetworkMonitor(application)
+    val healthStore = com.example.core.network.StoreHealthStore(application)
     val database: WooDatabase = Room.databaseBuilder(
         application,
         WooDatabase::class.java,
         "woomanager_cache.db",
-    ).fallbackToDestructiveMigration(dropAllTables = true).build()
+    ).build()
 
     val repository = WooRepository(
         cacheDao = database.cacheDao(),
         credentialStore = credentialStore,
         networkMonitor = networkMonitor,
+        healthStore = healthStore,
     )
 }
 

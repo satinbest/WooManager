@@ -1,20 +1,24 @@
 package com.example.ui
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
+import com.example.BuildConfig
 import com.example.core.common.AppError
 import com.example.core.common.AppResult
 import com.example.core.common.UrlValidator
-import com.example.BuildConfig
 import com.example.core.localization.AppLanguage
 import com.example.core.localization.CalendarType
 import com.example.core.localization.ThemeMode
 import com.example.core.network.GitHubReleaseInfo
 import com.example.core.network.GitHubUpdateChecker
+import com.example.core.network.StoreHealthSnapshot
 import com.example.core.network.UpdateCheckResult
 import com.example.core.security.UserSettings
 import com.example.domain.model.*
+import com.example.feature.notifications.NotificationTarget
+import com.example.feature.notifications.NotificationType
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
@@ -43,6 +47,7 @@ data class ListUiState<T>(
     val categoryFilter: Long? = null,
     val sortBy: String = "date",
     val sortDir: String = "desc",
+    val lastUpdatedAt: Long = 0L,
 )
 
 data class DashboardUiState(
@@ -63,7 +68,10 @@ data class AppUpdateUiState(
     val showUpdateDialog: Boolean = false,
 )
 
-class WooAppViewModel(val container: AppContainer) : ViewModel() {
+class WooAppViewModel(
+    val container: AppContainer,
+    private val savedStateHandle: SavedStateHandle? = null,
+) : ViewModel() {
     val settings: StateFlow<UserSettings> = container.preferences.settingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, UserSettings())
 
@@ -122,12 +130,25 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
     private val _toastMessage = MutableSharedFlow<String>()
     val toastMessage: SharedFlow<String> = _toastMessage.asSharedFlow()
 
+    private val _pendingNotificationTarget = MutableStateFlow<NotificationTarget?>(restorePendingTarget())
+    val pendingNotificationTarget: StateFlow<NotificationTarget?> = _pendingNotificationTarget.asStateFlow()
+
+    private val _healthStates = MutableStateFlow<Map<String, StoreHealthSnapshot>>(emptyMap())
+    val healthStates: StateFlow<Map<String, StoreHealthSnapshot>> = _healthStates.asStateFlow()
+
+    private val _checkingHealthStores = MutableStateFlow<Set<String>>(emptySet())
+    val checkingHealthStores: StateFlow<Set<String>> = _checkingHealthStores.asStateFlow()
+
+    private var lastHandledNotificationEventId: String? =
+        savedStateHandle?.get<String>(KEY_LAST_NOTIF_EVENT_ID)
+
     private var orderSearchJob: Job? = null
     private var productSearchJob: Job? = null
     private var customerSearchJob: Job? = null
 
     private val lastFetchedAt = mutableMapOf<String, Long>()
     private val inFlightJobs = mutableMapOf<String, Job>()
+    private val activeHealthJobs = mutableMapOf<String, Job>()
 
     private fun isFresh(key: String, ttlMs: Long): Boolean {
         val ts = lastFetchedAt[key] ?: return false
@@ -158,9 +179,102 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
         private const val DASHBOARD_TTL_MS = 3 * 60_000L
         private const val LIST_TTL_MS = 2 * 60_000L
         private const val META_TTL_MS = 10 * 60_000L
+
+        private const val KEY_PENDING_TYPE = "wm_pending_type"
+        private const val KEY_PENDING_STORE_ID = "wm_pending_store_id"
+        private const val KEY_PENDING_ENTITY_ID = "wm_pending_entity_id"
+        private const val KEY_PENDING_SECONDARY_ID = "wm_pending_secondary_id"
+        private const val KEY_PENDING_EVENT_ID = "wm_pending_event_id"
+        private const val KEY_LAST_NOTIF_EVENT_ID = "wm_last_notif_event_id"
+
+        private const val KEY_ORDER_SEARCH = "wm_order_search"
+        private const val KEY_ORDER_STATUS = "wm_order_status"
+        private const val KEY_ORDER_SORT_DIR = "wm_order_sort_dir"
+        private const val KEY_PRODUCT_SEARCH = "wm_product_search"
+        private const val KEY_PRODUCT_STATUS = "wm_product_status"
+        private const val KEY_PRODUCT_STOCK = "wm_product_stock"
+        private const val KEY_PRODUCT_SORT_DIR = "wm_product_sort_dir"
+        private const val KEY_CUSTOMER_SEARCH = "wm_customer_search"
+    }
+
+    private fun restorePendingTarget(): NotificationTarget? {
+        val h = savedStateHandle ?: return null
+        val type = NotificationType.fromWireValue(h.get<String>(KEY_PENDING_TYPE)) ?: return null
+        val storeId = h.get<String>(KEY_PENDING_STORE_ID)?.takeIf { it.isNotBlank() } ?: return null
+        val entityId = h.get<Long>(KEY_PENDING_ENTITY_ID) ?: -1L
+        val secondaryId = h.get<Long>(KEY_PENDING_SECONDARY_ID) ?: 0L
+        val eventId = h.get<String>(KEY_PENDING_EVENT_ID).orEmpty()
+        if (entityId <= 0L) return null
+        return when (type) {
+            NotificationType.NEW_ORDER, NotificationType.ORDER_STATUS_CHANGE ->
+                NotificationTarget.OrderDetail(type, storeId, entityId, eventId)
+            NotificationType.LOW_STOCK, NotificationType.OUT_OF_STOCK ->
+                NotificationTarget.ProductDetail(type, storeId, entityId, eventId)
+            NotificationType.PRODUCT_REVIEW ->
+                NotificationTarget.ProductReview(type, storeId, entityId, secondaryId, eventId)
+        }
+    }
+
+    private fun persistPendingTarget(target: NotificationTarget?) {
+        val h = savedStateHandle ?: return
+        if (target == null) {
+            h.remove<String>(KEY_PENDING_TYPE)
+            h.remove<String>(KEY_PENDING_STORE_ID)
+            h.remove<Long>(KEY_PENDING_ENTITY_ID)
+            h.remove<Long>(KEY_PENDING_SECONDARY_ID)
+            h.remove<String>(KEY_PENDING_EVENT_ID)
+        } else {
+            h[KEY_PENDING_TYPE] = target.type.wireValue
+            h[KEY_PENDING_STORE_ID] = target.storeId
+            h[KEY_PENDING_ENTITY_ID] = target.primaryEntityId
+            h[KEY_PENDING_SECONDARY_ID] = (target as? NotificationTarget.ProductReview)?.productId ?: 0L
+            h[KEY_PENDING_EVENT_ID] = target.eventId
+        }
+    }
+
+    /**
+     * Queues a validated notification deep-link target. Safely preserves it across
+     * biometric locking and process recreation without bypassing authentication.
+     */
+    fun enqueueNotificationTarget(target: NotificationTarget) {
+        if (target.eventId.isNotBlank() && target.eventId == lastHandledNotificationEventId) {
+            return
+        }
+        _pendingNotificationTarget.value = target
+        persistPendingTarget(target)
+    }
+
+    fun consumeNotificationTarget(eventId: String? = null) {
+        val resolved = eventId ?: _pendingNotificationTarget.value?.eventId
+        if (!resolved.isNullOrBlank()) {
+            lastHandledNotificationEventId = resolved
+            savedStateHandle?.set(KEY_LAST_NOTIF_EVENT_ID, resolved)
+        }
+        _pendingNotificationTarget.value = null
+        persistPendingTarget(null)
     }
 
     init {
+        savedStateHandle?.let { h ->
+            _ordersState.update {
+                it.copy(
+                    searchQuery = h.get<String>(KEY_ORDER_SEARCH).orEmpty(),
+                    statusFilter = h.get<String>(KEY_ORDER_STATUS) ?: "any",
+                    sortDir = h.get<String>(KEY_ORDER_SORT_DIR) ?: "desc",
+                )
+            }
+            _productsState.update {
+                it.copy(
+                    searchQuery = h.get<String>(KEY_PRODUCT_SEARCH).orEmpty(),
+                    statusFilter = h.get<String>(KEY_PRODUCT_STATUS) ?: "any",
+                    stockFilter = h.get<String>(KEY_PRODUCT_STOCK).orEmpty(),
+                    sortDir = h.get<String>(KEY_PRODUCT_SORT_DIR) ?: "desc",
+                )
+            }
+            _customersState.update {
+                it.copy(searchQuery = h.get<String>(KEY_CUSTOMER_SEARCH).orEmpty())
+            }
+        }
         viewModelScope.launch {
             // Read directly from DataStore flow (NOT StateFlow default initialValue) to prevent biometric lock bypass
             val loadedSettings = container.preferences.settingsFlow.first()
@@ -178,13 +292,73 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
             }
         }
         viewModelScope.launch {
+            var previousStoreId: String? = null
             activeStore.filterNotNull().distinctUntilChangedBy { it.id }.collect { store ->
+                if (previousStoreId != null && previousStoreId != store.id) {
+                    resetTransientStoreData()
+                }
+                previousStoreId = store.id
+                loadHealthSnapshot(store.id)
                 refreshAllForActiveStore()
                 if (store.faviconUrl.isBlank()) {
                     viewModelScope.launch { container.repository.refreshStoreFavicon(store) }
                 }
             }
         }
+    }
+
+    /**
+     * Immediately clears transient UI state belonging to the previously selected store
+     * and cancels its in-flight jobs so stale cross-store data is never rendered.
+     */
+    private fun resetTransientStoreData() {
+        orderSearchJob?.cancel()
+        productSearchJob?.cancel()
+        customerSearchJob?.cancel()
+        inFlightJobs.values.forEach { it.cancel() }
+        inFlightJobs.clear()
+        _dashboardState.value = DashboardUiState(selectedRange = _dashboardState.value.selectedRange)
+        _ordersState.value = ListUiState(sortDir = _ordersState.value.sortDir)
+        _productsState.value = ListUiState(sortDir = _productsState.value.sortDir)
+        _customersState.value = ListUiState()
+        _couponsState.value = ListUiState()
+        _categories.value = emptyList()
+        _reviewsState.value = ListUiState()
+        _shippingClasses.value = emptyList()
+        _systemInfo.value = null
+        _orderStatuses.value = OrderStatusHelper.standardStatuses(isFa = settings.value.language == AppLanguage.FA)
+        savedStateHandle?.let { h ->
+            h[KEY_ORDER_SEARCH] = ""
+            h[KEY_ORDER_STATUS] = "any"
+            h[KEY_PRODUCT_SEARCH] = ""
+            h[KEY_PRODUCT_STATUS] = "any"
+            h[KEY_PRODUCT_STOCK] = ""
+            h[KEY_CUSTOMER_SEARCH] = ""
+        }
+    }
+
+    fun loadHealthSnapshot(storeId: String) {
+        if (storeId.isBlank()) return
+        val snap = container.healthStore.get(storeId)
+        _healthStates.update { it + (storeId to snap) }
+    }
+
+    fun runStoreHealthCheck(store: StoreConnection) {
+        if (_checkingHealthStores.value.contains(store.id)) return
+        val existing = activeHealthJobs[store.id]
+        if (existing != null && existing.isActive) return
+
+        val job = viewModelScope.launch {
+            _checkingHealthStores.update { it + store.id }
+            try {
+                val result = container.repository.runHealthCheck(store)
+                _healthStates.update { it + (store.id to result) }
+            } finally {
+                _checkingHealthStores.update { it - store.id }
+                activeHealthJobs.remove(store.id)
+            }
+        }
+        activeHealthJobs[store.id] = job
     }
 
     fun unlockApp() {
@@ -263,16 +437,22 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun selectActiveStore(storeId: String) {
+    fun selectActiveStore(storeId: String, silent: Boolean = false) {
         viewModelScope.launch {
+            if (activeStore.value?.id == storeId) return@launch
+            resetTransientStoreData()
             container.preferences.setActiveStoreId(storeId)
-            emitMessage(if (settings.value.language == AppLanguage.FA) "فروشگاه فعال تغییر کرد." else "Active store switched.")
+            if (!silent) {
+                emitMessage(if (settings.value.language == AppLanguage.FA) "فروشگاه فعال تغییر کرد." else "Active store switched.")
+            }
         }
     }
 
     fun deleteStore(storeId: String) {
         viewModelScope.launch {
             container.repository.clearStoreCache(storeId)
+            container.healthStore.delete(storeId)
+            _healthStates.update { it - storeId }
             container.credentialStore.delete(storeId)
             val remaining = container.credentialStore.getAll()
             container.preferences.setActiveStoreId(remaining.firstOrNull()?.id.orEmpty())
@@ -282,17 +462,17 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
 
     fun logoutAllStores() {
         viewModelScope.launch {
-            inFlightJobs.values.forEach { it.cancel() }
-            inFlightJobs.clear()
+            resetTransientStoreData()
+            activeHealthJobs.values.forEach { it.cancel() }
+            activeHealthJobs.clear()
+            _checkingHealthStores.value = emptySet()
+            _healthStates.value = emptyMap()
             lastFetchedAt.clear()
+            consumeNotificationTarget()
             stores.value.forEach { container.repository.clearStoreCache(it.id) }
+            container.healthStore.clearAll()
             container.credentialStore.clearAll()
             container.preferences.setActiveStoreId("")
-            _dashboardState.value = DashboardUiState()
-            _ordersState.value = ListUiState()
-            _productsState.value = ListUiState()
-            _customersState.value = ListUiState()
-            _couponsState.value = ListUiState()
         }
     }
 
@@ -434,6 +614,7 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
     // ---------------- Orders ----------------
     fun updateOrderSearch(query: String) {
         _ordersState.update { it.copy(searchQuery = query) }
+        savedStateHandle?.set(KEY_ORDER_SEARCH, query)
         orderSearchJob?.cancel()
         orderSearchJob = viewModelScope.launch {
             delay(550)
@@ -443,13 +624,16 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
 
     fun updateOrderFilter(status: String = _ordersState.value.statusFilter, sortBy: String = _ordersState.value.sortBy, sortDir: String = _ordersState.value.sortDir) {
         _ordersState.update { it.copy(statusFilter = status, sortBy = sortBy, sortDir = sortDir) }
+        savedStateHandle?.set(KEY_ORDER_STATUS, status)
+        savedStateHandle?.set(KEY_ORDER_SORT_DIR, sortDir)
         loadOrders(page = 1, refresh = false)
     }
 
     fun loadOrders(page: Int = 1, refresh: Boolean = false) {
         val store = activeStore.value ?: return
         val s = _ordersState.value
-        viewModelScope.launch {
+        val cacheKey = "${store.id}:orders:$page:${s.statusFilter}:${s.searchQuery.trim()}:${s.sortDir}"
+        launchDedup(cacheKey, force = refresh) {
             _ordersState.update {
                 it.copy(
                     isLoading = page == 1 && !refresh && it.items.isEmpty(),
@@ -469,7 +653,10 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
                 )
             ) {
                 is AppResult.Success -> {
+                    if (activeStore.value?.id != store.id) return@launchDedup
+                    markFetched(cacheKey)
                     mergeStatusesFromSlugs(res.data.map { it.status })
+                    val now = System.currentTimeMillis()
                     _ordersState.update {
                         it.copy(
                             items = if (page == 1) res.data else (it.items + res.data).distinctBy { o -> o.id },
@@ -480,11 +667,15 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
                             isRefreshing = false,
                             isLoadingMore = false,
                             error = null,
+                            lastUpdatedAt = now,
                         )
                     }
                 }
-                is AppResult.Error -> _ordersState.update {
-                    it.copy(isLoading = false, isRefreshing = false, isLoadingMore = false, error = res.error)
+                is AppResult.Error -> {
+                    if (activeStore.value?.id != store.id) return@launchDedup
+                    _ordersState.update {
+                        it.copy(isLoading = false, isRefreshing = false, isLoadingMore = false, error = res.error)
+                    }
                 }
             }
         }
@@ -527,6 +718,7 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
     // ---------------- Products ----------------
     fun updateProductSearch(query: String) {
         _productsState.update { it.copy(searchQuery = query) }
+        savedStateHandle?.set(KEY_PRODUCT_SEARCH, query)
         productSearchJob?.cancel()
         productSearchJob = viewModelScope.launch {
             delay(550)
@@ -544,13 +736,17 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
         _productsState.update {
             it.copy(statusFilter = status, stockFilter = stock, categoryFilter = categoryId, sortBy = sortBy, sortDir = sortDir)
         }
+        savedStateHandle?.set(KEY_PRODUCT_STATUS, status)
+        savedStateHandle?.set(KEY_PRODUCT_STOCK, stock)
+        savedStateHandle?.set(KEY_PRODUCT_SORT_DIR, sortDir)
         loadProducts(page = 1, refresh = false)
     }
 
     fun loadProducts(page: Int = 1, refresh: Boolean = false) {
         val store = activeStore.value ?: return
         val s = _productsState.value
-        viewModelScope.launch {
+        val cacheKey = "${store.id}:products:$page:${s.statusFilter}:${s.stockFilter}:${s.categoryFilter ?: ""}:${s.searchQuery.trim()}:${s.sortDir}"
+        launchDedup(cacheKey, force = refresh) {
             _productsState.update {
                 it.copy(
                     isLoading = page == 1 && !refresh && it.items.isEmpty(),
@@ -572,20 +768,29 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
                     orderDir = s.sortDir,
                 )
             ) {
-                is AppResult.Success -> _productsState.update {
-                    it.copy(
-                        items = if (page == 1) res.data else (it.items + res.data).distinctBy { p -> p.id },
-                        page = page,
-                        totalPages = res.totalPages.coerceAtLeast(1),
-                        totalItems = res.totalItems,
-                        isLoading = false,
-                        isRefreshing = false,
-                        isLoadingMore = false,
-                        error = null,
-                    )
+                is AppResult.Success -> {
+                    if (activeStore.value?.id != store.id) return@launchDedup
+                    markFetched(cacheKey)
+                    val now = System.currentTimeMillis()
+                    _productsState.update {
+                        it.copy(
+                            items = if (page == 1) res.data else (it.items + res.data).distinctBy { p -> p.id },
+                            page = page,
+                            totalPages = res.totalPages.coerceAtLeast(1),
+                            totalItems = res.totalItems,
+                            isLoading = false,
+                            isRefreshing = false,
+                            isLoadingMore = false,
+                            error = null,
+                            lastUpdatedAt = now,
+                        )
+                    }
                 }
-                is AppResult.Error -> _productsState.update {
-                    it.copy(isLoading = false, isRefreshing = false, isLoadingMore = false, error = res.error)
+                is AppResult.Error -> {
+                    if (activeStore.value?.id != store.id) return@launchDedup
+                    _productsState.update {
+                        it.copy(isLoading = false, isRefreshing = false, isLoadingMore = false, error = res.error)
+                    }
                 }
             }
         }
@@ -646,6 +851,7 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
 
     fun updateCustomerSearch(query: String) {
         _customersState.update { it.copy(searchQuery = query) }
+        savedStateHandle?.set(KEY_CUSTOMER_SEARCH, query)
         customerSearchJob?.cancel()
         customerSearchJob = viewModelScope.launch {
             delay(550)
@@ -672,6 +878,7 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
             }
             when (val res = container.repository.getCustomers(store, page = page, search = s.searchQuery)) {
                 is AppResult.Success -> {
+                    if (activeStore.value?.id != store.id) return@launchDedup
                     markFetched(cacheKey)
                     val enriched = com.example.domain.usecase.CustomerSpendEnricher.enrichCustomers(
                         customers = res.data,
@@ -687,11 +894,15 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
                             isRefreshing = false,
                             isLoadingMore = false,
                             error = null,
+                            lastUpdatedAt = System.currentTimeMillis(),
                         )
                     }
                 }
-                is AppResult.Error -> _customersState.update {
-                    it.copy(isLoading = false, isRefreshing = false, isLoadingMore = false, error = res.error)
+                is AppResult.Error -> {
+                    if (activeStore.value?.id != store.id) return@launchDedup
+                    _customersState.update {
+                        it.copy(isLoading = false, isRefreshing = false, isLoadingMore = false, error = res.error)
+                    }
                 }
             }
         }
@@ -729,13 +940,24 @@ class WooAppViewModel(val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun loadReviews(status: String? = null) {
+    fun loadReviews(status: String? = null, force: Boolean = false) {
         val store = activeStore.value ?: return
-        viewModelScope.launch {
-            _reviewsState.update { it.copy(isLoading = true, error = null, statusFilter = status ?: "any") }
-            when (val res = container.repository.getReviews(store, status = status?.takeIf { it != "any" })) {
-                is AppResult.Success -> _reviewsState.update { it.copy(items = res.data, isLoading = false) }
-                is AppResult.Error -> _reviewsState.update { it.copy(isLoading = false, error = res.error) }
+        val filter = status ?: "any"
+        val cacheKey = "${store.id}:reviews:$filter"
+        launchDedup(cacheKey, force = force) {
+            _reviewsState.update { it.copy(isLoading = it.items.isEmpty() || force, error = null, statusFilter = filter) }
+            when (val res = container.repository.getReviews(store, status = filter.takeIf { it != "any" })) {
+                is AppResult.Success -> {
+                    if (activeStore.value?.id != store.id) return@launchDedup
+                    markFetched(cacheKey)
+                    _reviewsState.update {
+                        it.copy(items = res.data, isLoading = false, error = null, lastUpdatedAt = System.currentTimeMillis())
+                    }
+                }
+                is AppResult.Error -> {
+                    if (activeStore.value?.id != store.id) return@launchDedup
+                    _reviewsState.update { it.copy(isLoading = false, error = res.error) }
+                }
             }
         }
     }

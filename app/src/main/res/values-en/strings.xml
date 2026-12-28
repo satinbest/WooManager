@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WooManager</string>
+    <string name="notification_channel_name">Store Alerts</string>
+    <string name="notification_channel_desc">Periodic notifications for new orders, status changes, stock alerts, and product reviews</string>
+    <string name="biometric_prompt_title">Unlock WooManager</string>
+    <string name="biometric_prompt_subtitle">Verify your identity to access your store data</string>
+    <string name="biometric_prompt_negative">Cancel</string>
+    <string name="notif_action_view_order">View Order</string>
+    <string name="notif_action_view_product">View Product</string>
+    <string name="notif_action_view_review">View Review</string>
+</resources>

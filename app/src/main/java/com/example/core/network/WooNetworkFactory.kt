@@ -213,6 +213,8 @@ private suspend fun <T> executeApiCall(
             val parsedMsg = if (isHtml) null else extractWcErrorMessage(rawError)
             AppResult.Error(AppError.Http(response.code(), serverMessage = parsedMsg, htmlDetected = isHtml))
         }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
     } catch (e: SSLException) {
         AppResult.Error(AppError.SslError())
     } catch (e: UnknownHostException) {
@@ -228,7 +230,7 @@ private suspend fun <T> executeApiCall(
     } catch (e: IOException) {
         AppResult.Error(AppError.NoInternet())
     } catch (e: Exception) {
-        AppResult.Error(AppError.Unknown(e.javaClass.simpleName))
+        AppResult.Error(AppError.Unknown(DiagnosticSanitizer.sanitize(e.javaClass.simpleName)))
     }
 }
 

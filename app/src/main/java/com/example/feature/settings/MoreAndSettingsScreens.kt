@@ -297,56 +297,100 @@ fun ReviewsScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
         },
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
-            Column(modifier = Modifier.fillMaxSize().widthIn(max = 780.dp).padding(horizontal = 16.dp)) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(listOf("any" to strings.all, "approved" to (if (isFa) "تأییدشده" else "Approved"), "hold" to (if (isFa) "در انتظار" else "Hold"))) { (key, label) ->
-                    FilterChip(selected = state.statusFilter == key, onClick = { viewModel.loadReviews(key) }, label = { Text(label) })
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            if (state.isLoading) {
-                repeat(4) { SkeletonBox(heightDp = 96); Spacer(Modifier.height(10.dp)) }
-            } else if (state.items.isEmpty()) {
-                EmptyStateView(
-                    title = if (isFa) "دیدگاهی یافت نشد" else "No reviews found",
-                    subtitle = if (isFa) "نظرات ثبت‌شده برای محصولات اینجا نمایش داده می‌شوند." else "Product reviews will appear here.",
-                )
-            } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-                    items(state.items, key = { it.id }) { rev ->
-                        WooCard {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(rev.reviewer, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Text("★ ${PersianNumbers.formatDigits(rev.rating.toString(), isFa)}", color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.Bold)
-                                }
-                                Text(rev.productName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                Text(rev.review, style = MaterialTheme.typography.bodySmall)
-                                if (isOnline && store?.canWrite != false) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        if (rev.status != "approved") {
-                                            FilledTonalButton(onClick = {
-                                                scope.launch {
-                                                    when (viewModel.container.repository.updateReviewStatus(store!!, rev.id, "approved")) {
-                                                        is AppResult.Success -> viewModel.loadReviews(state.statusFilter)
-                                                        is AppResult.Error -> Unit
-                                                    }
-                                                }
-                                            }) { Text(if (isFa) "تأیید" else "Approve") }
-                                        } else {
-                                            OutlinedButton(onClick = {
-                                                scope.launch {
-                                                    viewModel.container.repository.updateReviewStatus(store!!, rev.id, "hold")
-                                                    viewModel.loadReviews(state.statusFilter)
-                                                }
-                                            }) { Text(if (isFa) "لغو تأیید" else "Hold") }
+            androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+                isRefreshing = state.isRefreshing,
+                onRefresh = { viewModel.loadReviews(state.statusFilter, force = true) },
+                modifier = Modifier.fillMaxSize().widthIn(max = 780.dp),
+            ) {
+                Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(listOf("any" to strings.all, "approved" to (if (isFa) "تأییدشده" else "Approved"), "hold" to (if (isFa) "در انتظار" else "Hold"))) { (key, label) ->
+                            FilterChip(selected = state.statusFilter == key, onClick = { viewModel.loadReviews(key) }, label = { Text(label) })
+                        }
+                    }
+                    if (state.lastUpdatedAt > 0L) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = if (isFa) {
+                                "آخرین بروزرسانی: ${JalaliCalendar.formatTimestamp(state.lastUpdatedAt, calendarType = settings.calendarType, language = settings.language)}"
+                            } else {
+                                "Updated: ${JalaliCalendar.formatTimestamp(state.lastUpdatedAt, calendarType = settings.calendarType, language = settings.language)}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    if (state.isLoading && state.items.isEmpty()) {
+                        repeat(4) { SkeletonBox(heightDp = 96); Spacer(Modifier.height(10.dp)) }
+                    } else if (state.error != null && state.items.isEmpty()) {
+                        val err = state.error!!
+                        ErrorStateView(
+                            title = if (isFa) "خطا در بارگذاری دیدگاه‌ها" else "Failed to load reviews",
+                            message = err.message(settings.language),
+                            hint = err.hint(settings.language),
+                            onRetry = { viewModel.loadReviews(state.statusFilter, force = true) },
+                        )
+                    } else if (state.items.isEmpty()) {
+                        EmptyStateView(
+                            title = if (isFa) "دیدگاهی یافت نشد" else "No reviews found",
+                            subtitle = if (isFa) "نظرات ثبت‌شده برای محصولات اینجا نمایش داده می‌شوند." else "Product reviews will appear here.",
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(bottom = 24.dp),
+                        ) {
+                            items(state.items, key = { it.id }) { rev ->
+                                WooCard {
+                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(rev.reviewer, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                            Text("★ ${PersianNumbers.formatDigits(rev.rating.toString(), isFa)}", color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.Bold)
                                         }
-                                        TextButton(onClick = {
-                                            scope.launch {
-                                                viewModel.container.repository.deleteReview(store!!, rev.id)
-                                                viewModel.loadReviews(state.statusFilter)
+                                        Text(rev.productName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                        Text(rev.review, style = MaterialTheme.typography.bodySmall)
+                                        if (isOnline && store?.canWrite != false) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                if (rev.status != "approved") {
+                                                    FilledTonalButton(onClick = {
+                                                        scope.launch {
+                                                            when (val res = viewModel.container.repository.updateReviewStatus(store!!, rev.id, "approved")) {
+                                                                is AppResult.Success -> {
+                                                                    viewModel.emitMessage(if (isFa) "دیدگاه تأیید شد." else "Review approved.")
+                                                                    viewModel.loadReviews(state.statusFilter, force = true)
+                                                                }
+                                                                is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
+                                                            }
+                                                        }
+                                                    }) { Text(if (isFa) "تأیید" else "Approve") }
+                                                } else {
+                                                    OutlinedButton(onClick = {
+                                                        scope.launch {
+                                                            when (val res = viewModel.container.repository.updateReviewStatus(store!!, rev.id, "hold")) {
+                                                                is AppResult.Success -> {
+                                                                    viewModel.emitMessage(if (isFa) "دیدگاه در صف بررسی قرار گرفت." else "Review moved to hold.")
+                                                                    viewModel.loadReviews(state.statusFilter, force = true)
+                                                                }
+                                                                is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
+                                                            }
+                                                        }
+                                                    }) { Text(if (isFa) "لغو تأیید" else "Hold") }
+                                                }
+                                                TextButton(onClick = {
+                                                    scope.launch {
+                                                        when (val res = viewModel.container.repository.deleteReview(store!!, rev.id)) {
+                                                            is AppResult.Success -> {
+                                                                viewModel.emitMessage(if (isFa) "دیدگاه حذف شد." else "Review deleted.")
+                                                                viewModel.loadReviews(state.statusFilter, force = true)
+                                                            }
+                                                            is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
+                                                        }
+                                                    }
+                                                }) { Text(strings.delete, color = CrimsonError) }
                                             }
-                                        }) { Text(strings.delete, color = CrimsonError) }
+                                        }
                                     }
                                 }
                             }
@@ -354,7 +398,6 @@ fun ReviewsScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
                     }
                 }
             }
-        }
         }
     }
 }
@@ -365,6 +408,7 @@ fun ManageStoresScreen(
     viewModel: WooAppViewModel,
     onAddStore: () -> Unit,
     onEditStore: () -> Unit,
+    onOpenHealth: (String) -> Unit = {},
     onBack: () -> Unit,
 ) {
     val strings = LocalAppStrings.current
@@ -423,6 +467,14 @@ fun ManageStoresScreen(
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(
+                                onClick = { onOpenHealth(st.id) },
+                                modifier = Modifier.testTag("store_health_button_${st.id}"),
+                            ) {
+                                Icon(Icons.Outlined.NetworkCheck, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (isFa) "سلامت اتصال" else "Health")
+                            }
                             TextButton(onClick = { viewModel.beginEditStore(st); onEditStore() }) { Text(strings.edit) }
                             TextButton(onClick = { storeToDelete = st.id }) { Text(strings.delete, color = CrimsonError) }
                         }
@@ -473,10 +525,12 @@ fun SettingsScreen(
     viewModel: WooAppViewModel,
     onBack: () -> Unit,
     onOpenInvoiceSettings: () -> Unit = {},
+    onOpenStoreHealth: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val activeStore by viewModel.activeStore.collectAsStateWithLifecycle()
     val isFa = settings.language == AppLanguage.FA
     val canUseBiometrics = remember { BiometricLockHelper.canAuthenticate(context) }
 
@@ -826,6 +880,53 @@ fun SettingsScreen(
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                }
+            }
+
+            activeStore?.let { currentStore ->
+                item {
+                    WooCard(
+                        onClick = { onOpenStoreHealth(currentStore.id) },
+                        modifier = Modifier.testTag("settings_open_store_health"),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(
+                                    Icons.Outlined.NetworkCheck,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (isFa) "سلامت اتصال فروشگاه" else "Store Connection Health",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        text = if (isFa) "بررسی اتصال API، خطایابی، وضعیت همگام‌سازی و گزارش عیب‌یابی"
+                                        else "Test API connectivity, sync status & sanitized diagnostic report",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            Icon(
+                                Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }

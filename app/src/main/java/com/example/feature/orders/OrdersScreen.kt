@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -70,6 +71,7 @@ fun OrdersScreen(
     val zoneId = remember(store?.timezone) {
         runCatching { ZoneId.of(store?.timezone ?: "UTC") }.getOrDefault(ZoneId.systemDefault())
     }
+    val ordersListState = rememberLazyListState()
 
     Scaffold(
         floatingActionButton = {
@@ -173,8 +175,23 @@ fun OrdersScreen(
                         }
                     }
 
+                    val lastOrdersLabel = remember(state.lastUpdatedAt, settings.calendarType, settings.language) {
+                        if (state.lastUpdatedAt > 0L) {
+                            JalaliCalendar.formatTimestamp(
+                                state.lastUpdatedAt,
+                                calendarType = settings.calendarType,
+                                language = settings.language,
+                            )
+                        } else null
+                    }
                     if (!isOnline) {
-                        OfflineBanner(lastSyncLabel = null)
+                        OfflineBanner(lastSyncLabel = lastOrdersLabel)
+                    } else if (!lastOrdersLabel.isNullOrBlank()) {
+                        Text(
+                            text = if (isFa) "آخرین بروزرسانی: $lastOrdersLabel" else "Updated: $lastOrdersLabel",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
 
@@ -209,6 +226,7 @@ fun OrdersScreen(
                                 state.items.chunked(columns)
                             }
                             LazyColumn(
+                                state = ordersListState,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .widthIn(max = 1200.dp)
@@ -509,6 +527,9 @@ fun OrderDetailScreen(
     var order by remember { mutableStateOf<Order?>(null) }
     var notes by remember { mutableStateOf<List<OrderNote>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
+    var isFromCache by remember { mutableStateOf(false) }
+    var loadError by remember { mutableStateOf<com.example.core.common.AppError?>(null) }
+    var retryToken by remember { mutableIntStateOf(0) }
     var noteText by remember { mutableStateOf("") }
     var isCustomerNote by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -519,14 +540,37 @@ fun OrderDetailScreen(
         runCatching { ZoneId.of(store?.timezone ?: "UTC") }.getOrDefault(ZoneId.systemDefault())
     }
 
-    LaunchedEffect(orderId, store?.id) {
+    LaunchedEffect(orderId, store?.id, retryToken) {
         val active = store ?: return@LaunchedEffect
+        loadError = null
+        // Reset displayed order when switching store or orderId so stale data never leaks.
+        order = null
+        isFromCache = false
+        notes = emptyList()
         isLoading = true
-        when (val res = viewModel.container.repository.getOrder(active, orderId)) {
-            is AppResult.Success -> order = res.data
-            is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
+
+        // Show cached order immediately if available (crucial for fast notification deep-linking & offline use).
+        val cached = viewModel.container.repository.getCachedOrder(active.id, orderId)
+        if (cached != null) {
+            order = cached
+            isFromCache = true
+            isLoading = false
         }
-        if (isOnline) {
+
+        when (val res = viewModel.container.repository.getOrder(active, orderId)) {
+            is AppResult.Success -> {
+                order = res.data
+                isFromCache = !isOnline
+                loadError = null
+            }
+            is AppResult.Error -> {
+                loadError = res.error
+                if (order == null) {
+                    viewModel.emitMessage(res.error.message(settings.language))
+                }
+            }
+        }
+        if (isOnline && order != null) {
             when (val notesRes = viewModel.container.repository.getOrderNotes(active, orderId)) {
                 is AppResult.Success -> notes = notesRes.data
                 is AppResult.Error -> Unit
@@ -591,9 +635,18 @@ fun OrderDetailScreen(
                 if (isLoading) {
                     repeat(4) { SkeletonBox(heightDp = 110) }
                 } else {
-                    EmptyStateView(
-                        title = if (isFa) "سفارش پیدا نشد" else "Order not found",
-                        subtitle = if (isFa) "امکان دریافت اطلاعات این سفارش وجود ندارد." else "Unable to retrieve this order.",
+                    val err = loadError
+                    val isNotFound = err?.httpCode == 404
+                    ErrorStateView(
+                        title = when {
+                            isNotFound -> if (isFa) "این سفارش حذف شده یا یافت نشد" else "Order deleted or not found"
+                            !isOnline -> if (isFa) "این سفارش در حافظه محلی موجود نیست" else "Order not available offline"
+                            else -> if (isFa) "خطا در دریافت سفارش" else "Failed to load order"
+                        },
+                        message = err?.message(settings.language)
+                            ?: if (isFa) "امکان دریافت اطلاعات این سفارش وجود ندارد." else "Unable to retrieve this order.",
+                        hint = err?.hint(settings.language).orEmpty(),
+                        onRetry = { retryToken++ },
                     )
                 }
             }
@@ -619,6 +672,50 @@ fun OrderDetailScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (isFromCache || !isOnline || loadError != null) {
+                    item {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (!isOnline) Icons.Outlined.CloudOff else Icons.Outlined.Info,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = when {
+                                            !isOnline -> if (isFa) "حالت آفلاین • نمایش نسخه ذخیره‌شده سفارش" else "Offline • Showing cached order"
+                                            loadError != null -> if (isFa) "نمایش نسخه کش‌شده • خطا در بروزرسانی" else "Showing cached copy • Refresh failed"
+                                            else -> if (isFa) "در حال بروزرسانی از سرور..." else "Refreshing from store..."
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                }
+                                if (loadError != null && isOnline) {
+                                    TextButton(onClick = { retryToken++ }) {
+                                        Text(strings.retry, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 if (isWide) {
                     item {
                         Row(

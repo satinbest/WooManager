@@ -1,24 +1,27 @@
-# Architecture
+# WooManager Architecture Notes (v1.0.6)
 
-WooManager follows **Clean Architecture + MVVM** with unidirectional state flow using Kotlin Coroutines, `StateFlow`, and Jetpack Compose.
+## 1. Notification Deep-Linking Pipeline
+- **`NotificationRouter`** (`app/src/main/java/com/example/feature/notifications/NotificationRouter.kt`):
+  - Centralized, extensible destination registry supporting `NEW_ORDER`, `ORDER_STATUS_CHANGE`, `LOW_STOCK`, `OUT_OF_STOCK`, and `PRODUCT_REVIEW`.
+  - Uses deterministic positive 31-bit **SHA-256** IDs scoped by `(storeId, eventKey)` so identical entity IDs across different stores never collide.
+  - Builds separate body and action `PendingIntent`s using unique `woomanager://notification/...` data `Uri`s, distinct request codes, explicit `MainActivity` targeting, and `PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT`.
+  - Validates incoming intents strictly (action, internal source marker, known type, safe bounded `storeId`, positive entity ID) and strips extras after consumption via `clearIntentExtras`.
+- **Activity & Auth Gate (`MainActivity` + `WooAppViewModel`)**:
+  - `MainActivity` uses `android:launchMode="singleTop"` and overrides `onNewIntent(...)` to handle cold starts, warm starts, foreground, and background taps without duplicate Activity instances.
+  - Parsed targets are stored in `WooAppViewModel.pendingNotificationTarget` backed by `SavedStateHandle`, surviving biometric prompts and process recreation.
+  - Navigation executes **only inside `WooMainShell` after unlock** — notification intents never bypass authentication.
+  - Event deduplication (`lastHandledNotificationEventId`) prevents Compose recomposition from re-triggering navigation.
 
-## Package Structure
-- `core/network`: Hardened OkHttp + Retrofit client (`WooNetworkFactory`), same-origin redirect credential stripping, HTML response detection, bounded GET retry, non-retried write operations.
-- `core/security`: `AndroidKeystoreCrypto` (AES-256-GCM), `StoreCredentialStore` (multi-store encrypted storage), `AppPreferences` (DataStore), `BiometricLockHelper`.
-- `core/localization`: Bundled `Vazirmatn` font, `AppStrings` (FA/EN), `PersianNumbers`, `JalaliCalendar`.
-- `core/common`: `CurrencyFormatter` (explicit IRR/Toman toggle), `UrlValidator` (HTTPS enforcement), `NetworkMonitor`, `ExternalActions` (zero-permission Intents, CSV FileProvider, image compression), `AppError`.
-- `core/designsystem`: Reusable M3 components, skeletons, empty/error states, Canvas charts.
-- `data/remote`: Official WooCommerce REST API v3 Retrofit interface + Moshi DTOs + optional WP Media API.
-- `data/local`: Multi-store isolated Room Database (`cached_orders`, `cached_products`, `cached_customers`, `cached_reports`, `notified_events`).
-- `data/mapper`: Pure DTO → Domain mappers.
-- `data/repository`: `WooRepository` coordinating live API calls with offline cache fallback and blocking sensitive writes offline.
-- `domain/model`: Immutable domain models.
-- `domain/usecase`: `AnalyticsCalculator` (financial metrics, date ranges, CSV generation).
-- `feature/*`: `authentication`, `dashboard`, `orders`, `products`, `customers`, `inventory`, `coupons`, `reports`, `notifications`, `settings`.
-- `ui`: `WooAppViewModel`, `theme/*`.
+## 2. Store Connection Health Center
+- **`ConnectionHealth.kt`** (`app/src/main/java/com/example/core/network/ConnectionHealth.kt`):
+  - Tracks 6 overall states (`HEALTHY`, `LIMITED`, `AUTH_REQUIRED`, `FAILED`, `OFFLINE`, `NOT_CHECKED`) and 17 error categories with conservative, evidence-based hints (e.g. HTTP 403 notes it may be permissions OR firewall/CDN without definitive claims).
+  - `WooRepository.runHealthCheck` performs lightweight, authenticated, **strictly read-only** `GET` requests (`products?page=1&per_page=1`, plus optional `settings/general`). It never writes store data and never reports write permission as verified (`READ_VERIFIED_WRITE_UNTESTED`).
+  - `DiagnosticSanitizer` redacts `ck_`, `cs_`, `Basic`, `Bearer`, credential query params, and emails before persistence or report generation.
+  - `StoreHealthStore` persists non-sensitive per-store diagnostics in private `SharedPreferences` keyed by `storeId`, deleted cleanly when a store is removed.
 
-## Dependency Injection
-Uses lightweight, zero-overhead Constructor Injection (`AppContainer` instantiated in `WooManagerApp`) instead of heavy annotation processing plugins to guarantee fast and stable builds with AGP 9.1.1 / Kotlin 2.4.21.
-
-## Serialization
-Uses **Moshi** with KSP code generation (`@JsonClass(generateAdapter = true)`), strictly separating API DTOs from Room entities and domain models.
+## 3. Background Synchronization (`StoreSyncWorker`)
+- Uses **Android WorkManager** with `BackoffPolicy.EXPONENTIAL` (30s base, max 4 retry attempts), `ExistingPeriodicWorkPolicy.UPDATE` for periodic jobs, and `ExistingWorkPolicy.KEEP` for manual immediate checks.
+- `SyncCoordinator.mutex` serializes runs so manual and periodic checks never overlap.
+- Loops independently across **all** connected stores so one unreachable store does not interrupt others.
+- Deduplicates alerts per `(storeId, eventKey)` in Room (`notified_events`) and records sync success/failure timestamps in `StoreHealthStore`.
+- **Platform Limitation:** Subject to Android Doze, App Standby Buckets, and OEM battery limits; exact intervals and real-time push delivery are not guaranteed.
