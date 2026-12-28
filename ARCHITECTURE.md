@@ -1,4 +1,4 @@
-# WooManager Architecture & Migration Notes (v1.0.6)
+# WooManager Architecture & Migration Notes (v1.0.7)
 
 ## 1. Notification Center & Unified Pipeline
 - **Room Schema (`WooDatabase` v2 + `MIGRATION_1_2`)**:
