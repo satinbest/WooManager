@@ -60,12 +60,14 @@ fun DashboardScreen(
     onNavigateInventory: () -> Unit,
     onNavigateStores: () -> Unit,
     onNavigateReports: () -> Unit,
+    onOpenNotifications: () -> Unit = {},
 ) {
     val strings = LocalAppStrings.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val store by viewModel.activeStore.collectAsStateWithLifecycle()
     val state by viewModel.dashboardState.collectAsStateWithLifecycle()
     val orderStatuses by viewModel.orderStatuses.collectAsStateWithLifecycle()
+    val unreadNotifications by viewModel.unreadNotificationCount.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isFa = settings.language == AppLanguage.FA
     val statusLabels = remember(orderStatuses) {
@@ -175,7 +177,43 @@ fun DashboardScreen(
                             }
                     }
                     }
-                    Row {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val badgeLabel = remember(unreadNotifications, settings.language) {
+                            com.example.feature.notifications.NotificationFormatter.badgeText(
+                                unreadCount = unreadNotifications,
+                                language = settings.language,
+                            )
+                        }
+                        val bellDesc = if (unreadNotifications > 0) {
+                            if (isFa) "مرکز اعلان‌ها، ${PersianNumbers.formatDigits(unreadNotifications.toString(), true)} اعلان خوانده‌نشده"
+                            else "Notifications, $unreadNotifications unread"
+                        } else {
+                            if (isFa) "مرکز اعلان‌ها" else "Notifications"
+                        }
+                        IconButton(
+                            onClick = onOpenNotifications,
+                            modifier = Modifier.testTag("dashboard_notifications_button"),
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (badgeLabel != null) {
+                                        Badge(
+                                            modifier = Modifier.testTag("dashboard_notifications_badge"),
+                                        ) {
+                                            Text(
+                                                text = badgeLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                            )
+                                        }
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = if (unreadNotifications > 0) Icons.Outlined.NotificationsActive else Icons.Outlined.Notifications,
+                                    contentDescription = bellDesc,
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = onNavigateStores,
                             modifier = Modifier.testTag("switch_store_button"),

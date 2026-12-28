@@ -9,4 +9,5 @@
     <string name="notif_action_view_order">View Order</string>
     <string name="notif_action_view_product">View Product</string>
     <string name="notif_action_view_review">View Review</string>
+    <string name="notif_action_view_health">View Health</string>
 </resources>

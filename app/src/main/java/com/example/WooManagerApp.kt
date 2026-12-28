@@ -22,7 +22,15 @@ class AppContainer(application: Application) {
         application,
         WooDatabase::class.java,
         "woomanager_cache.db",
-    ).build()
+    )
+        .addMigrations(WooDatabase.MIGRATION_1_2)
+        .build()
+
+    val notificationRepository = com.example.feature.notifications.NotificationRepository(
+        appContext = application,
+        notificationDao = database.notificationDao(),
+        cacheDao = database.cacheDao(),
+    )
 
     val repository = WooRepository(
         cacheDao = database.cacheDao(),

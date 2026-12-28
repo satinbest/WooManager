@@ -17,6 +17,10 @@ import com.example.core.network.StoreHealthSnapshot
 import com.example.core.network.UpdateCheckResult
 import com.example.core.security.UserSettings
 import com.example.domain.model.*
+import com.example.feature.notifications.NotificationCategory
+import com.example.feature.notifications.NotificationFilterState
+import com.example.feature.notifications.NotificationReadFilter
+import com.example.feature.notifications.NotificationRecord
 import com.example.feature.notifications.NotificationTarget
 import com.example.feature.notifications.NotificationType
 import kotlinx.coroutines.Job
@@ -139,6 +143,17 @@ class WooAppViewModel(
     private val _checkingHealthStores = MutableStateFlow<Set<String>>(emptySet())
     val checkingHealthStores: StateFlow<Set<String>> = _checkingHealthStores.asStateFlow()
 
+    val notificationRecords: StateFlow<List<NotificationRecord>> =
+        container.notificationRepository.allNotifications
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val unreadNotificationCount: StateFlow<Int> =
+        container.notificationRepository.unreadCount
+            .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+
+    private val _notificationFilter = MutableStateFlow(restoreNotificationFilter())
+    val notificationFilter: StateFlow<NotificationFilterState> = _notificationFilter.asStateFlow()
+
     private var lastHandledNotificationEventId: String? =
         savedStateHandle?.get<String>(KEY_LAST_NOTIF_EVENT_ID)
 
@@ -195,6 +210,19 @@ class WooAppViewModel(
         private const val KEY_PRODUCT_STOCK = "wm_product_stock"
         private const val KEY_PRODUCT_SORT_DIR = "wm_product_sort_dir"
         private const val KEY_CUSTOMER_SEARCH = "wm_customer_search"
+        private const val KEY_NOTIF_READ_FILTER = "wm_notif_read_filter"
+        private const val KEY_NOTIF_STORE_FILTER = "wm_notif_store_filter"
+        private const val KEY_NOTIF_CATEGORY_FILTER = "wm_notif_category_filter"
+    }
+
+    private fun restoreNotificationFilter(): NotificationFilterState {
+        val h = savedStateHandle ?: return NotificationFilterState()
+        val readFilter = runCatching {
+            NotificationReadFilter.valueOf(h.get<String>(KEY_NOTIF_READ_FILTER) ?: NotificationReadFilter.ALL.name)
+        }.getOrDefault(NotificationReadFilter.ALL)
+        val storeId = h.get<String>(KEY_NOTIF_STORE_FILTER)?.takeIf { it.isNotBlank() }
+        val category = NotificationCategory.fromWireValue(h.get<String>(KEY_NOTIF_CATEGORY_FILTER))
+        return NotificationFilterState(readFilter = readFilter, storeId = storeId, category = category)
     }
 
     private fun restorePendingTarget(): NotificationTarget? {
@@ -204,14 +232,15 @@ class WooAppViewModel(
         val entityId = h.get<Long>(KEY_PENDING_ENTITY_ID) ?: -1L
         val secondaryId = h.get<Long>(KEY_PENDING_SECONDARY_ID) ?: 0L
         val eventId = h.get<String>(KEY_PENDING_EVENT_ID).orEmpty()
-        if (entityId <= 0L) return null
         return when (type) {
             NotificationType.NEW_ORDER, NotificationType.ORDER_STATUS_CHANGE ->
-                NotificationTarget.OrderDetail(type, storeId, entityId, eventId)
+                if (entityId <= 0L) null else NotificationTarget.OrderDetail(type, storeId, entityId, eventId)
             NotificationType.LOW_STOCK, NotificationType.OUT_OF_STOCK ->
-                NotificationTarget.ProductDetail(type, storeId, entityId, eventId)
+                if (entityId <= 0L) null else NotificationTarget.ProductDetail(type, storeId, entityId, eventId)
             NotificationType.PRODUCT_REVIEW ->
-                NotificationTarget.ProductReview(type, storeId, entityId, secondaryId, eventId)
+                if (entityId <= 0L) null else NotificationTarget.ProductReview(type, storeId, entityId, secondaryId, eventId)
+            NotificationType.STORE_CONNECTION_ERROR ->
+                NotificationTarget.StoreHealth(type, storeId, eventId)
         }
     }
 
@@ -236,8 +265,8 @@ class WooAppViewModel(
      * Queues a validated notification deep-link target. Safely preserves it across
      * biometric locking and process recreation without bypassing authentication.
      */
-    fun enqueueNotificationTarget(target: NotificationTarget) {
-        if (target.eventId.isNotBlank() && target.eventId == lastHandledNotificationEventId) {
+    fun enqueueNotificationTarget(target: NotificationTarget, allowRepeat: Boolean = false) {
+        if (!allowRepeat && target.eventId.isNotBlank() && target.eventId == lastHandledNotificationEventId) {
             return
         }
         _pendingNotificationTarget.value = target
@@ -252,6 +281,106 @@ class WooAppViewModel(
         }
         _pendingNotificationTarget.value = null
         persistPendingTarget(null)
+    }
+
+    // ---- Notification Center Management ----
+
+    fun setNotificationFilter(filter: NotificationFilterState) {
+        _notificationFilter.value = filter
+        savedStateHandle?.let { h ->
+            h[KEY_NOTIF_READ_FILTER] = filter.readFilter.name
+            if (filter.storeId.isNullOrBlank()) h.remove<String>(KEY_NOTIF_STORE_FILTER)
+            else h[KEY_NOTIF_STORE_FILTER] = filter.storeId
+            if (filter.category == null) h.remove<String>(KEY_NOTIF_CATEGORY_FILTER)
+            else h[KEY_NOTIF_CATEGORY_FILTER] = filter.category.wireValue
+        }
+    }
+
+    fun openNotificationFromCenter(record: NotificationRecord) {
+        viewModelScope.launch {
+            if (!record.isRead) {
+                container.notificationRepository.markRead(record.id)
+            }
+            val target = record.toTarget()
+            if (target == null) {
+                val isFa = settings.value.language == AppLanguage.FA
+                emitMessage(
+                    if (isFa) "مقصد این اعلان نامعتبر یا در دسترس نیست."
+                    else "This notification does not have a valid destination."
+                )
+            } else {
+                // Uses the EXACT same centralized routing pipeline as Android system notifications.
+                enqueueNotificationTarget(target, allowRepeat = true)
+            }
+        }
+    }
+
+    fun markNotificationRead(id: Long) {
+        viewModelScope.launch { container.notificationRepository.markRead(id) }
+    }
+
+    fun markNotificationUnread(id: Long) {
+        viewModelScope.launch { container.notificationRepository.markUnread(id) }
+    }
+
+    fun markNotificationReadByEvent(storeId: String, eventKey: String) {
+        viewModelScope.launch { container.notificationRepository.markReadByEvent(storeId, eventKey) }
+    }
+
+    fun markNotificationsReadByIds(ids: List<Long>) {
+        viewModelScope.launch { container.notificationRepository.markReadByIds(ids) }
+    }
+
+    fun markNotificationsUnreadByIds(ids: List<Long>) {
+        viewModelScope.launch { container.notificationRepository.markUnreadByIds(ids) }
+    }
+
+    fun markAllNotificationsRead(storeId: String? = null) {
+        viewModelScope.launch { container.notificationRepository.markAllRead(storeId) }
+    }
+
+    fun deleteNotification(id: Long, onDeleted: (NotificationRecord) -> Unit = {}) {
+        viewModelScope.launch {
+            val removed = container.notificationRepository.deleteById(id)
+            if (removed != null) onDeleted(removed)
+        }
+    }
+
+    fun deleteNotifications(ids: List<Long>, onDeleted: (List<NotificationRecord>) -> Unit = {}) {
+        viewModelScope.launch {
+            val removed = container.notificationRepository.deleteByIds(ids)
+            if (removed.isNotEmpty()) onDeleted(removed)
+        }
+    }
+
+    fun restoreNotifications(records: List<NotificationRecord>) {
+        viewModelScope.launch { container.notificationRepository.restore(records) }
+    }
+
+    fun clearNotifications(storeId: String? = null) {
+        viewModelScope.launch { container.notificationRepository.clearAll(storeId) }
+    }
+
+    fun setNotificationRetentionDays(days: Int) {
+        viewModelScope.launch {
+            container.preferences.setNotificationRetentionDays(days)
+            if (days > 0) {
+                container.notificationRepository.applyRetentionPolicy(days)
+            }
+        }
+    }
+
+    fun setNotificationCategoryEnabled(category: String, enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setNotificationCategoryEnabled(category, enabled) }
+    }
+
+    fun applyNotificationRetentionNow() {
+        viewModelScope.launch {
+            val days = settings.value.notificationRetentionDays
+            if (days > 0) {
+                container.notificationRepository.applyRetentionPolicy(days)
+            }
+        }
     }
 
     init {

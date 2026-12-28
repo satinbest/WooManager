@@ -14,7 +14,8 @@ import com.example.R
 import com.example.WooManagerApp
 import com.example.core.common.AppResult
 import com.example.core.localization.AppLanguage
-import com.example.data.local.NotifiedEventEntity
+import com.example.core.network.ErrorClassifier
+import com.example.core.security.UserSettings
 import com.example.domain.model.OrderStatusHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
@@ -60,6 +61,7 @@ object StoreNotificationHelper {
             NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
             description = context.getString(R.string.notification_channel_desc)
+            lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE
         }
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.createNotificationChannel(channel)
@@ -131,7 +133,7 @@ object StoreNotificationHelper {
 
     /**
      * Posts a deep-linkable notification whose body AND action button open the exact target screen.
-     * Uses store-scoped deterministic IDs and unique PendingIntents to prevent collisions.
+     * Uses store-scoped deterministic IDs, unique immutable PendingIntents, and PRIVATE lock-screen visibility.
      */
     fun postTargetNotification(
         context: Context,
@@ -154,6 +156,7 @@ object StoreNotificationHelper {
             .setContentText(content)
             .setStyle(NotificationCompat.BigTextStyle().bigText(content))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .setGroup(storeGroupKey)
@@ -172,8 +175,7 @@ object StoreNotificationHelper {
 
 /**
  * Battery-aware periodic WorkManager worker checking all connected WooCommerce stores independently
- * for new orders, order status changes, low stock, out-of-stock products, and pending reviews
- * with store-scoped Room deduplication.
+ * and routing every event through the unified Notification Center + system notification pipeline.
  *
  * NOTE: Subject to Android Doze, App Standby Buckets, battery saver, and manufacturer restrictions.
  * Periodic polling does NOT guarantee exact execution intervals or real-time push delivery.
@@ -199,20 +201,14 @@ class StoreSyncWorker(
             val stores = container.credentialStore.getAll()
             if (stores.isEmpty()) return Result.success()
 
-            val language = settings.language
-            val isFa = language == AppLanguage.FA
-            val dao = container.database.cacheDao()
             var anyRetryableFailure = false
 
             for (store in stores) {
                 try {
                     val syncOk = syncSingleStore(
                         container = container,
-                        dao = dao,
                         store = store,
-                        lowStockThreshold = settings.lowStockThreshold,
-                        language = language,
-                        isFa = isFa,
+                        settings = settings,
                     )
                     if (!syncOk) {
                         anyRetryableFailure = true
@@ -222,6 +218,11 @@ class StoreSyncWorker(
                 } catch (_: Exception) {
                     // Isolate unexpected per-store failures so other stores continue syncing cleanly.
                 }
+            }
+
+            // Lightweight retention cleanup once per sync run (never resets deduplication ledger).
+            runCatching {
+                container.notificationRepository.applyRetentionPolicy(settings.notificationRetentionDays)
             }
 
             return if (StoreNotificationHelper.shouldRetry(anyRetryableFailure, runAttemptCount)) {
@@ -234,47 +235,75 @@ class StoreSyncWorker(
         }
     }
 
+    /**
+     * Unified 8-step notification dispatch pipeline:
+     * 1) Validate event & category toggle
+     * 2) Compute deterministic store-scoped system notification ID
+     * 3) Atomically deduplicate & persist in Room notification history (even if OS permission denied)
+     * 4) Deliver Android system notification when permitted
+     */
+    private suspend fun dispatchEvent(
+        container: com.example.AppContainer,
+        settings: UserSettings,
+        storeName: String,
+        target: NotificationTarget,
+        resourceLabel: String,
+        payload: NotificationPayload,
+        timestamp: Long,
+    ) {
+        val category = NotificationCategory.forType(target.type)
+        if (!category.isEnabledIn(settings)) return
+
+        val systemId = NotificationRouter.notificationIdFor(target.storeId, target.eventId)
+        val insertedId = container.notificationRepository.recordEventIfNew(
+            storeId = target.storeId,
+            storeName = storeName,
+            target = target,
+            resourceLabel = resourceLabel,
+            payload = payload,
+            systemNotificationId = systemId,
+            timestamp = timestamp,
+        ) ?: return // Already processed; prevent duplicate history & duplicate system alert.
+
+        if (insertedId > 0L) {
+            val lang = settings.language
+            val title = "$storeName • ${NotificationFormatter.titleFor(target.type, payload, resourceLabel, lang)}"
+            val body = NotificationFormatter.bodyFor(target.type, payload, resourceLabel, lang)
+            StoreNotificationHelper.postTargetNotification(
+                context = applicationContext,
+                target = target,
+                title = title,
+                content = body,
+                language = lang,
+            )
+        }
+    }
+
     private suspend fun syncSingleStore(
         container: com.example.AppContainer,
-        dao: com.example.data.local.WooCacheDao,
         store: com.example.domain.model.StoreConnection,
-        lowStockThreshold: Int,
-        language: AppLanguage,
-        isFa: Boolean,
+        settings: UserSettings,
     ): Boolean {
         val now = System.currentTimeMillis()
+        val lowStockThreshold = settings.lowStockThreshold
         val existingCachedStatuses = container.repository.getCachedOrders(store.id)
             .associate { it.id to OrderStatusHelper.normalizeSlug(it.status) }
         var hadOrderSuccess = false
         var retryableError = false
 
         // 1. Check recent orders (distinguish NEW_ORDER vs ORDER_STATUS_CHANGE)
-        when (val ordersRes = container.repository.getOrders(store, page = 1, perPage = 10)) {
-            is AppResult.Success -> {
-                hadOrderSuccess = true
-                for (order in ordersRes.data) {
-                    val normalizedStatus = OrderStatusHelper.normalizeSlug(order.status)
-                    val eventKey = "order_${order.id}_$normalizedStatus"
-                    if (dao.hasNotified(store.id, eventKey) == 0) {
+        if (settings.notifyOrders) {
+            when (val ordersRes = container.repository.getOrders(store, page = 1, perPage = 10)) {
+                is AppResult.Success -> {
+                    hadOrderSuccess = true
+                    for (order in ordersRes.data) {
+                        val normalizedStatus = OrderStatusHelper.normalizeSlug(order.status)
+                        val eventKey = "order_${order.id}_$normalizedStatus"
                         val previousStatus = existingCachedStatuses[order.id]
                         val type = if (previousStatus != null && previousStatus != normalizedStatus) {
                             NotificationType.ORDER_STATUS_CHANGE
                         } else {
                             NotificationType.NEW_ORDER
-                        }
-                        val statusLabel = OrderStatusHelper.standardLabel(normalizedStatus, isFa)
-                            ?: OrderStatusHelper.humanizeSlug(normalizedStatus)
-                        val title = if (type == NotificationType.ORDER_STATUS_CHANGE) {
-                            if (isFa) "${store.name} • تغییر وضعیت سفارش #${order.number}"
-                            else "${store.name} • Order #${order.number} updated"
-                        } else {
-                            if (isFa) "${store.name} • سفارش جدید #${order.number}"
-                            else "${store.name} • New order #${order.number}"
-                        }
-                        val content = if (isFa) {
-                            "وضعیت: $statusLabel • ${order.customerDisplayName}"
-                        } else {
-                            "Status: $statusLabel • ${order.customerDisplayName}"
                         }
                         val target = NotificationTarget.OrderDetail(
                             type = type,
@@ -282,46 +311,68 @@ class StoreSyncWorker(
                             orderId = order.id,
                             eventId = eventKey,
                         )
-                        StoreNotificationHelper.postTargetNotification(
-                            context = applicationContext,
-                            target = target,
-                            title = title,
-                            content = content,
-                            language = language,
+                        // Minimized payload: no email, phone, or shipping address stored.
+                        val payload = NotificationPayload(
+                            orderNumber = order.number,
+                            statusSlug = normalizedStatus,
+                            customerLabel = order.customerDisplayName.take(40),
                         )
-                        dao.markNotified(NotifiedEventEntity(store.id, eventKey, now))
+                        dispatchEvent(
+                            container = container,
+                            settings = settings,
+                            storeName = store.name,
+                            target = target,
+                            resourceLabel = order.number,
+                            payload = payload,
+                            timestamp = now,
+                        )
+                    }
+                }
+                is AppResult.Error -> {
+                    container.healthStore.recordSyncFailure(store.id, ordersRes.error, store.baseUrl, now)
+                    if (ordersRes.error.isRetryable) retryableError = true
+
+                    // Record a throttled (hourly per category) connection error event if enabled.
+                    if (settings.notifyConnectionErrors) {
+                        val classification = ErrorClassifier.classify(ordersRes.error, store.baseUrl)
+                        val hourBucket = TimeUnit.MILLISECONDS.toHours(now)
+                        val eventKey = "conn_err_${classification.category.name}_$hourBucket"
+                        dispatchEvent(
+                            container = container,
+                            settings = settings,
+                            storeName = store.name,
+                            target = NotificationTarget.StoreHealth(
+                                type = NotificationType.STORE_CONNECTION_ERROR,
+                                storeId = store.id,
+                                eventId = eventKey,
+                            ),
+                            resourceLabel = classification.httpCode?.toString().orEmpty(),
+                            payload = NotificationPayload(
+                                errorCategory = classification.category.name,
+                                httpCode = classification.httpCode,
+                                fallbackBody = classification.messageEn,
+                            ),
+                            timestamp = now,
+                        )
                     }
                 }
             }
-            is AppResult.Error -> {
-                container.healthStore.recordSyncFailure(store.id, ordersRes.error, store.baseUrl, now)
-                if (ordersRes.error.isRetryable) retryableError = true
-            }
+        } else {
+            // Still record basic health when order alerts are disabled? Respect disabled monitoring: skip order alert generation.
         }
 
         // 2. Check low / out-of-stock products
-        when (val prodRes = container.repository.getProducts(store, page = 1, perPage = 30)) {
-            is AppResult.Success -> {
-                for (product in prodRes.data) {
-                    val qty = product.stockQuantity
-                    val (type, eventKey) = when {
-                        product.stockStatus == "outofstock" ->
-                            NotificationType.OUT_OF_STOCK to "stock_out_${product.id}"
-                        product.manageStock && qty != null && qty in 1..lowStockThreshold ->
-                            NotificationType.LOW_STOCK to "stock_low_${product.id}_$qty"
-                        else -> continue
-                    }
-                    if (dao.hasNotified(store.id, eventKey) == 0) {
-                        val title = when (type) {
-                            NotificationType.OUT_OF_STOCK ->
-                                if (isFa) "${store.name} • اتمام موجودی کالا" else "${store.name} • Out of stock"
-                            else ->
-                                if (isFa) "${store.name} • هشدار کاهش موجودی" else "${store.name} • Low stock alert"
-                        }
-                        val detail = if (qty != null) {
-                            if (isFa) "${product.name} (موجودی: $qty)" else "${product.name} (Stock: $qty)"
-                        } else {
-                            product.name
+        if (settings.notifyInventory) {
+            when (val prodRes = container.repository.getProducts(store, page = 1, perPage = 30)) {
+                is AppResult.Success -> {
+                    for (product in prodRes.data) {
+                        val qty = product.stockQuantity
+                        val (type, eventKey) = when {
+                            product.stockStatus == "outofstock" ->
+                                NotificationType.OUT_OF_STOCK to "stock_out_${product.id}"
+                            product.manageStock && qty != null && qty in 1..lowStockThreshold ->
+                                NotificationType.LOW_STOCK to "stock_low_${product.id}_$qty"
+                            else -> continue
                         }
                         val target = NotificationTarget.ProductDetail(
                             type = type,
@@ -329,39 +380,33 @@ class StoreSyncWorker(
                             productId = product.id,
                             eventId = eventKey,
                         )
-                        StoreNotificationHelper.postTargetNotification(
-                            context = applicationContext,
+                        dispatchEvent(
+                            container = container,
+                            settings = settings,
+                            storeName = store.name,
                             target = target,
-                            title = title,
-                            content = detail,
-                            language = language,
+                            resourceLabel = product.name.take(60),
+                            payload = NotificationPayload(
+                                productName = product.name.take(80),
+                                stockQuantity = qty,
+                            ),
+                            timestamp = now,
                         )
-                        dao.markNotified(NotifiedEventEntity(store.id, eventKey, now))
                     }
                 }
-            }
-            is AppResult.Error -> {
-                if (prodRes.error.isRetryable) retryableError = true
+                is AppResult.Error -> {
+                    if (prodRes.error.isRetryable) retryableError = true
+                }
             }
         }
 
         // 3. Check pending/new product reviews (best-effort, non-blocking)
-        when (val reviewsRes = container.repository.getReviews(store, status = "hold")) {
-            is AppResult.Success -> {
-                for (review in reviewsRes.data.take(10)) {
-                    val eventKey = "review_${review.id}"
-                    if (dao.hasNotified(store.id, eventKey) == 0) {
-                        val title = if (isFa) {
-                            "${store.name} • دیدگاه جدید محصول"
-                        } else {
-                            "${store.name} • New product review"
-                        }
+        if (settings.notifyReviews) {
+            when (val reviewsRes = container.repository.getReviews(store, status = "hold")) {
+                is AppResult.Success -> {
+                    for (review in reviewsRes.data.take(10)) {
+                        val eventKey = "review_${review.id}"
                         val productLabel = review.productName.ifBlank { "#${review.productId}" }
-                        val content = if (isFa) {
-                            "${review.reviewer} روی $productLabel"
-                        } else {
-                            "${review.reviewer} on $productLabel"
-                        }
                         val target = NotificationTarget.ProductReview(
                             type = NotificationType.PRODUCT_REVIEW,
                             storeId = store.id,
@@ -369,18 +414,22 @@ class StoreSyncWorker(
                             productId = review.productId,
                             eventId = eventKey,
                         )
-                        StoreNotificationHelper.postTargetNotification(
-                            context = applicationContext,
+                        dispatchEvent(
+                            container = container,
+                            settings = settings,
+                            storeName = store.name,
                             target = target,
-                            title = title,
-                            content = content,
-                            language = language,
+                            resourceLabel = productLabel.take(60),
+                            payload = NotificationPayload(
+                                productName = productLabel.take(80),
+                                reviewerName = review.reviewer.take(40),
+                            ),
+                            timestamp = now,
                         )
-                        dao.markNotified(NotifiedEventEntity(store.id, eventKey, now))
                     }
                 }
+                is AppResult.Error -> Unit // Optional endpoint; do not fail store sync
             }
-            is AppResult.Error -> Unit // Optional endpoint; do not fail store sync
         }
 
         if (hadOrderSuccess) {

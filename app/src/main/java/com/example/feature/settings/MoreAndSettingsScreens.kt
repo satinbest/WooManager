@@ -835,6 +835,80 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Text(
+                            text = if (isFa) "انواع اعلان‌های فعال" else "Monitored event categories",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item {
+                                FilterChip(
+                                    selected = settings.notifyOrders,
+                                    onClick = { viewModel.setNotificationCategoryEnabled("orders", !settings.notifyOrders) },
+                                    label = { Text(if (isFa) "سفارش‌ها" else "Orders") },
+                                    modifier = Modifier.testTag("settings_notify_orders_chip"),
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = settings.notifyInventory,
+                                    onClick = { viewModel.setNotificationCategoryEnabled("inventory", !settings.notifyInventory) },
+                                    label = { Text(if (isFa) "موجودی" else "Inventory") },
+                                    modifier = Modifier.testTag("settings_notify_inventory_chip"),
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = settings.notifyReviews,
+                                    onClick = { viewModel.setNotificationCategoryEnabled("reviews", !settings.notifyReviews) },
+                                    label = { Text(if (isFa) "دیدگاه‌ها" else "Reviews") },
+                                    modifier = Modifier.testTag("settings_notify_reviews_chip"),
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = settings.notifyConnectionErrors,
+                                    onClick = { viewModel.setNotificationCategoryEnabled("connection", !settings.notifyConnectionErrors) },
+                                    label = { Text(if (isFa) "خطای اتصال" else "Connection") },
+                                    modifier = Modifier.testTag("settings_notify_connection_chip"),
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Text(
+                            text = if (isFa) "مدت نگهداری تاریخچه اعلان‌ها" else "Notification History Retention",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (isFa) "فعال کردن محدودیت زمانی، اعلان‌های قدیمی‌تر را به‌صورت خودکار حذف می‌کند (بدون ارسال مجدد اعلان‌های قدیمی)."
+                            else "Enabling a retention limit automatically deletes older history records without re-triggering old alerts.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        val retentionOptions = listOf(
+                            0 to (if (isFa) "نگهداری تمام اعلان‌ها" else "Keep all notifications"),
+                            7 to (if (isFa) "نگهداری به مدت ۷ روز" else "Keep for 7 days"),
+                            30 to (if (isFa) "نگهداری به مدت ۳۰ روز" else "Keep for 30 days"),
+                            90 to (if (isFa) "نگهداری به مدت ۹۰ روز" else "Keep for 90 days"),
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(retentionOptions) { (days, label) ->
+                                FilterChip(
+                                    selected = settings.notificationRetentionDays == days,
+                                    onClick = {
+                                        viewModel.setNotificationRetentionDays(days)
+                                        viewModel.emitMessage(
+                                            if (isFa) "سیاست نگهداری تاریخچه ذخیره شد: $label"
+                                            else "Retention updated: $label"
+                                        )
+                                    },
+                                    label = { Text(label) },
+                                    modifier = Modifier.testTag("settings_retention_${days}_chip"),
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -64,6 +64,7 @@ class NotificationRoutingTest {
             NotificationTarget.ProductDetail(NotificationType.LOW_STOCK, "store_b", 55L, "stock_low_55_3"),
             NotificationTarget.ProductDetail(NotificationType.OUT_OF_STOCK, "store_b", 56L, "stock_out_56"),
             NotificationTarget.ProductReview(NotificationType.PRODUCT_REVIEW, "store_c", 901L, productId = 77L, eventId = "review_901"),
+            NotificationTarget.StoreHealth(NotificationType.STORE_CONNECTION_ERROR, "store_d", eventId = "conn_err_HTTP_401_AUTH_100"),
         )
         for (expected in targets) {
             val intent = NotificationRouter.buildLaunchIntent(app, expected)
@@ -172,14 +173,18 @@ class NotificationRoutingTest {
         assertEquals("View Product", NotificationRouter.actionLabelFor(NotificationType.OUT_OF_STOCK, AppLanguage.EN))
         assertEquals("مشاهده دیدگاه", NotificationRouter.actionLabelFor(NotificationType.PRODUCT_REVIEW, AppLanguage.FA))
         assertEquals("View Review", NotificationRouter.actionLabelFor(NotificationType.PRODUCT_REVIEW, AppLanguage.EN))
+        assertEquals("بررسی اتصال", NotificationRouter.actionLabelFor(NotificationType.STORE_CONNECTION_ERROR, AppLanguage.FA))
+        assertEquals("View Health", NotificationRouter.actionLabelFor(NotificationType.STORE_CONNECTION_ERROR, AppLanguage.EN))
 
         // Verify Android string resources in default (FA) and values-en (EN)
         val faConfig = Configuration(app.resources.configuration).apply { setLocale(Locale.forLanguageTag("fa")) }
         val faContext = app.createConfigurationContext(faConfig)
         assertEquals("مشاهده سفارش", faContext.getString(R.string.notif_action_view_order))
+        assertEquals("بررسی اتصال", faContext.getString(R.string.notif_action_view_health))
         val enConfig = Configuration(app.resources.configuration).apply { setLocale(Locale.ENGLISH) }
         val enContext = app.createConfigurationContext(enConfig)
         assertEquals("View Order", enContext.getString(R.string.notif_action_view_order))
+        assertEquals("View Health", enContext.getString(R.string.notif_action_view_health))
     }
 
     @Test

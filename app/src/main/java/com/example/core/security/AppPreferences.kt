@@ -22,6 +22,11 @@ data class UserSettings(
     val biometricLockEnabled: Boolean = false,
     val notificationsEnabled: Boolean = false,
     val notificationIntervalMinutes: Int = 30,
+    val notificationRetentionDays: Int = 0, // 0 = Keep all, 7, 30, 90
+    val notifyOrders: Boolean = true,
+    val notifyInventory: Boolean = true,
+    val notifyReviews: Boolean = true,
+    val notifyConnectionErrors: Boolean = true,
     val lowStockThreshold: Int = 5,
     val activeStoreId: String = "",
     val githubRepoSlug: String = "",
@@ -53,6 +58,11 @@ class AppPreferences(private val context: Context) {
         val BIOMETRIC_LOCK = booleanPreferencesKey("biometric_lock")
         val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
         val NOTIFICATION_INTERVAL = intPreferencesKey("notification_interval_min")
+        val NOTIFICATION_RETENTION_DAYS = intPreferencesKey("notification_retention_days")
+        val NOTIFY_ORDERS = booleanPreferencesKey("notify_orders")
+        val NOTIFY_INVENTORY = booleanPreferencesKey("notify_inventory")
+        val NOTIFY_REVIEWS = booleanPreferencesKey("notify_reviews")
+        val NOTIFY_CONNECTION_ERRORS = booleanPreferencesKey("notify_connection_errors")
         val LOW_STOCK_THRESHOLD = intPreferencesKey("low_stock_threshold")
         val ACTIVE_STORE_ID = stringPreferencesKey("active_store_id")
         val GITHUB_REPO_SLUG = stringPreferencesKey("github_repo_slug")
@@ -90,6 +100,14 @@ class AppPreferences(private val context: Context) {
             biometricLockEnabled = prefs[Keys.BIOMETRIC_LOCK] ?: false,
             notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: false,
             notificationIntervalMinutes = (prefs[Keys.NOTIFICATION_INTERVAL] ?: 30).coerceAtLeast(15),
+            notificationRetentionDays = when (prefs[Keys.NOTIFICATION_RETENTION_DAYS] ?: 0) {
+                7, 30, 90 -> prefs[Keys.NOTIFICATION_RETENTION_DAYS] ?: 0
+                else -> 0
+            },
+            notifyOrders = prefs[Keys.NOTIFY_ORDERS] ?: true,
+            notifyInventory = prefs[Keys.NOTIFY_INVENTORY] ?: true,
+            notifyReviews = prefs[Keys.NOTIFY_REVIEWS] ?: true,
+            notifyConnectionErrors = prefs[Keys.NOTIFY_CONNECTION_ERRORS] ?: true,
             lowStockThreshold = (prefs[Keys.LOW_STOCK_THRESHOLD] ?: 5).coerceAtLeast(1),
             activeStoreId = prefs[Keys.ACTIVE_STORE_ID] ?: "",
             githubRepoSlug = prefs[Keys.GITHUB_REPO_SLUG] ?: "",
@@ -139,6 +157,22 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setNotificationIntervalMinutes(minutes: Int) {
         context.appPrefsDataStore.edit { it[Keys.NOTIFICATION_INTERVAL] = minutes.coerceAtLeast(15) }
+    }
+
+    suspend fun setNotificationRetentionDays(days: Int) {
+        val allowed = if (days in setOf(7, 30, 90)) days else 0
+        context.appPrefsDataStore.edit { it[Keys.NOTIFICATION_RETENTION_DAYS] = allowed }
+    }
+
+    suspend fun setNotificationCategoryEnabled(category: String, enabled: Boolean) {
+        context.appPrefsDataStore.edit { prefs ->
+            when (category) {
+                "orders" -> prefs[Keys.NOTIFY_ORDERS] = enabled
+                "inventory" -> prefs[Keys.NOTIFY_INVENTORY] = enabled
+                "reviews" -> prefs[Keys.NOTIFY_REVIEWS] = enabled
+                "connection" -> prefs[Keys.NOTIFY_CONNECTION_ERRORS] = enabled
+            }
+        }
     }
 
     suspend fun setLowStockThreshold(threshold: Int) {

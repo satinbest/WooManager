@@ -17,7 +17,8 @@ enum class NotificationType(val wireValue: String) {
     ORDER_STATUS_CHANGE("order_status_change"),
     LOW_STOCK("low_stock"),
     OUT_OF_STOCK("out_of_stock"),
-    PRODUCT_REVIEW("product_review");
+    PRODUCT_REVIEW("product_review"),
+    STORE_CONNECTION_ERROR("store_connection_error");
 
     companion object {
         fun fromWireValue(raw: String?): NotificationType? {
@@ -28,7 +29,7 @@ enum class NotificationType(val wireValue: String) {
 }
 
 /**
- * Typed, validated deep-link destination parsed from a notification Intent.
+ * Typed, validated deep-link destination parsed from a notification Intent or in-app Notification Center item.
  */
 sealed class NotificationTarget {
     abstract val type: NotificationType
@@ -57,24 +58,32 @@ sealed class NotificationTarget {
         override val eventId: String,
     ) : NotificationTarget()
 
+    data class StoreHealth(
+        override val type: NotificationType = NotificationType.STORE_CONNECTION_ERROR,
+        override val storeId: String,
+        override val eventId: String,
+    ) : NotificationTarget()
+
     val primaryEntityId: Long
         get() = when (this) {
             is OrderDetail -> orderId
             is ProductDetail -> productId
             is ProductReview -> reviewId
+            is StoreHealth -> 0L
         }
 }
 
 /**
- * Centralized, extensible notification deep-link router.
+ * Centralized, extensible notification deep-link router shared by BOTH Android system notifications
+ * and the in-app Notification Center.
  *
  * Security & collision-prevention guarantees:
  * - Every Intent is explicit (targets [MainActivity]) and uses [PendingIntent.FLAG_IMMUTABLE].
  * - Every PendingIntent carries a unique scheme/path [Uri] AND deterministic store-scoped
  *   requestCode so multiple notifications (even identical order IDs across different stores)
  *   never overwrite each other's payload.
- * - Incoming Intents are strictly validated (known type, bounded non-blank storeId, positive ID).
- *   Invalid or tampered payloads are rejected silently without crashing or navigating.
+ * - Incoming Intents are strictly validated (known type, bounded non-blank storeId, positive ID
+ *   for resource destinations). Invalid or tampered payloads are rejected silently without crashing.
  * - Authentication is NEVER bypassed: MainActivity queues the parsed target until unlocked.
  */
 object NotificationRouter {
@@ -209,6 +218,13 @@ object NotificationRouter {
                     eventId = eventId,
                 )
             }
+            NotificationType.STORE_CONNECTION_ERROR -> {
+                NotificationTarget.StoreHealth(
+                    type = type,
+                    storeId = storeId,
+                    eventId = eventId,
+                )
+            }
         }
     }
 
@@ -238,11 +254,11 @@ object NotificationRouter {
             NotificationType.LOW_STOCK,
             NotificationType.OUT_OF_STOCK -> if (isFa) "مشاهده محصول" else "View Product"
             NotificationType.PRODUCT_REVIEW -> if (isFa) "مشاهده دیدگاه" else "View Review"
+            NotificationType.STORE_CONNECTION_ERROR -> if (isFa) "بررسی اتصال" else "View Health"
         }
     }
 
     private fun isSafeIdentifier(value: String): Boolean {
-        // Reject control chars, path traversal, whitespace, or URL separators
         return value.all { ch -> ch.isLetterOrDigit() || ch == '-' || ch == '_' || ch == '.' }
     }
 }

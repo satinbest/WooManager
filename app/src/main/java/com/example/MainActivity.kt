@@ -84,6 +84,7 @@ object WooRoutes {
     const val REVIEWS = "reviews"
     const val STORES = "stores"
     const val STORE_HEALTH = "stores/health/{storeId}"
+    const val NOTIFICATIONS = "notifications"
     const val SETTINGS = "settings"
     const val INVOICE_SETTINGS = "settings/invoice"
     const val ABOUT = "about"
@@ -388,6 +389,9 @@ private fun WooMainShell(
             return@LaunchedEffect
         }
 
+        // Mark matching in-app notification history record as read when opened from system shade.
+        viewModel.markNotificationReadByEvent(target.storeId, target.eventId)
+
         // Build a logical back stack rooted at Dashboard → section tab → detail screen.
         when (target) {
             is NotificationTarget.OrderDetail -> {
@@ -414,6 +418,15 @@ private fun WooMainShell(
                     launchSingleTop = true
                 }
                 navController.navigate(WooRoutes.REVIEWS) {
+                    launchSingleTop = true
+                }
+            }
+            is NotificationTarget.StoreHealth -> {
+                navController.navigate(WooRoutes.STORES) {
+                    popUpTo(WooRoutes.DASHBOARD) { saveState = false }
+                    launchSingleTop = true
+                }
+                navController.navigate("stores/health/${target.storeId}") {
                     launchSingleTop = true
                 }
             }
@@ -583,6 +596,7 @@ private fun WooMainShell(
                             onNavigateInventory = { navController.navigateSingleTopSafe(WooRoutes.INVENTORY) },
                             onNavigateStores = { navController.navigateSingleTopSafe(WooRoutes.STORES) },
                             onNavigateReports = { navController.navigateSingleTopSafe(WooRoutes.REPORTS) },
+                            onOpenNotifications = { navController.navigateSingleTopSafe(WooRoutes.NOTIFICATIONS) },
                         )
                     }
                     composable(WooRoutes.ORDERS) {
@@ -676,6 +690,12 @@ private fun WooMainShell(
                         val sid = entry.arguments?.getString("storeId")
                         StoreHealthScreen(
                             storeId = sid,
+                            viewModel = viewModel,
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable(WooRoutes.NOTIFICATIONS) {
+                        com.example.feature.notifications.NotificationCenterScreen(
                             viewModel = viewModel,
                             onBack = { navController.popBackStack() },
                         )
