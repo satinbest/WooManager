@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag (e.g. v1.0.2)'
+        description: 'Release tag override (optional, defaults to v<versionName>)'
         required: false
-        default: 'v1.0.2'
+        default: ''
 
 permissions:
   contents: write
@@ -29,6 +29,9 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Unit Tests
+        run: ./gradlew :app:testDebugUnitTest
 
       - name: Cache persistent debug keystore
         if: ${{ env.HAS_KEYSTORE_SECRET != 'true' }}
@@ -65,7 +68,10 @@ jobs:
         id: apk
         run: |
           VERSION_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n1)
-          VERSION_NAME="${VERSION_NAME:-1.0.2}"
+          if [ -z "$VERSION_NAME" ]; then
+            echo "Failed to read versionName from app/build.gradle.kts" >&2
+            exit 1
+          fi
           APK_NAME="WooManager-v${VERSION_NAME}-debug.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$APK_NAME"
           test -s "$APK_NAME"
@@ -73,6 +79,42 @@ jobs:
           echo "version=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "tag=v${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "filename=$APK_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Extract Release Notes from CHANGELOG.md
+        env:
+          VERSION_NAME: ${{ steps.apk.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+
+          version = os.environ["VERSION_NAME"].strip()
+          with open("CHANGELOG.md", "r", encoding="utf-8") as f:
+              text = f.read()
+
+          sections = re.split(r"(?m)^(?=##\s+)", text)
+          target_pattern = re.compile(rf"^##\s+v?{re.escape(version)}(?:\s|$|\()")
+          matched = None
+          for sec in sections:
+              if target_pattern.match(sec.strip()):
+                  matched = sec.strip()
+                  break
+
+          if not matched:
+              print(f"ERROR: Could not find CHANGELOG.md section for version {version}", file=sys.stderr)
+              sys.exit(1)
+
+          lines = matched.splitlines()
+          body = "\n".join(lines[1:]).strip()
+          if not body:
+              print(f"ERROR: CHANGELOG.md section for version {version} is empty", file=sys.stderr)
+              sys.exit(1)
+
+          with open("release_notes.md", "w", encoding="utf-8") as out:
+              out.write(body + "\n")
+
+          print(f"Extracted release notes for {version} ({len(body)} chars):")
+          print(body)
+          PY
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -84,15 +126,9 @@ jobs:
       - name: Create or update GitHub Release with APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.apk.outputs.tag) }}
-          name: WooManager ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.apk.outputs.tag) }}
-          body: |
-            نسخه ${{ steps.apk.outputs.version }} اپلیکیشن بومی اندروید WooManager:
-            - **مرکز اعلان‌ها و تاریخچه دائمی (Notification Center):** آیکون زنگ و شمارنده خوانده‌نشده روی داشبورد، دسته‌بندی زمانی شمسی/میلادی (امروز/دیروز/تاریخ)، فیلتر خوانده‌نشده/فروشگاه/دسته‌بندی، حذف تکی/گروهی با بازگردانی (Undo)، انتخاب چندتایی و سیاست نگهداری تاریخچه (همه/۷/۳۰/۹۰ روز)
-            - **ذخیره‌سازی پایدار با Migration امن (v1 → v2):** جدول `notifications` جدا از جدول جلوگیری از تکرار (`notified_events`) بدون پاک‌سازی داده‌های قبلی
-            - **Deep Linking یکپارچه اعلان‌ها:** باز شدن مستقیم سفارش، محصول، دیدگاه یا سلامت اتصال فروشگاه با حفظ کامل قفل اثر انگشت / بیومتریک
-            - **مرکز سلامت اتصال فروشگاه:** بررسی فقط-خواندنی (Read-only)، طبقه‌بندی محافظه‌کارانه خطاها و گزارش عیب‌یابی بدون اطلاعات حساس
-            - **بهبود پایداری همگام‌سازی WorkManager:** همگام‌سازی مستقل چندین فروشگاه، مدیریت هم‌زمانی، retry و backoff
+          tag_name: ${{ inputs.release_tag != '' && inputs.release_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.apk.outputs.tag) }}
+          name: WooManager ${{ inputs.release_tag != '' && inputs.release_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.apk.outputs.tag) }}
+          body_path: release_notes.md
           files: ${{ steps.apk.outputs.filename }}
           make_latest: true
-          generate_release_notes: true
+          generate_release_notes: false

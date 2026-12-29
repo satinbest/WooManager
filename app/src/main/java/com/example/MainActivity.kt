@@ -30,10 +30,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.example.core.designsystem.SingleLineLabel
+import com.example.core.designsystem.shouldShowAllBottomBarLabels
 import kotlinx.coroutines.delay
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModel
@@ -436,6 +439,8 @@ private fun WooMainShell(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
+        val fontScale = LocalDensity.current.fontScale
+        val showAllBottomLabels = shouldShowAllBottomBarLabels(maxWidth, tabs.size, fontScale)
 
         Row(modifier = Modifier.fillMaxSize()) {
             if (useRail && showChrome) {
@@ -483,9 +488,8 @@ private fun WooMainShell(
                                 )
                             },
                             label = {
-                                Text(
+                                SingleLineLabel(
                                     text = tab.label,
-                                    maxLines = 1,
                                     style = MaterialTheme.typography.labelSmall,
                                 )
                             },
@@ -530,6 +534,7 @@ private fun WooMainShell(
                                 )
                                 NavigationBarItem(
                                     selected = selected,
+                                    alwaysShowLabel = showAllBottomLabels,
                                     onClick = {
                                         if (!selected) {
                                             navController.navigateTabSafe(tab.route)
@@ -542,7 +547,12 @@ private fun WooMainShell(
                                             modifier = Modifier.scale(iconScale),
                                         )
                                     },
-                                    label = { Text(tab.label, maxLines = 1) },
+                                    label = {
+                                        SingleLineLabel(
+                                            text = tab.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                    },
                                     modifier = Modifier.testTag(tab.testTag),
                                 )
                             }

@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,10 +97,13 @@ fun DashboardScreen(
 
     val calmEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
 
+    val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         // Content pane width after NavigationRail on portrait tablets is ~580–650dp.
         val isWide = maxWidth >= 540.dp
         val isExpanded = maxWidth >= 860.dp
+        val stackMoneyKpis = shouldStackPair(maxWidth - 32.dp, fontScale, 390f)
+        val stackCountKpis = shouldStackPair(maxWidth - 32.dp, fontScale, 250f)
 
         PullToRefreshBox(
             isRefreshing = state.isRefreshing,
@@ -172,6 +176,7 @@ fun DashboardScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
                                     )
                                 }
                             }
@@ -268,7 +273,7 @@ fun DashboardScreen(
                             onClick = { viewModel.setDashboardRange(range) },
                             shape = RoundedCornerShape(12.dp),
                             label = {
-                                Text(
+                                SingleLineLabel(
                                     text = if (isFa) range.labelFa else range.labelEn,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
@@ -395,6 +400,37 @@ fun DashboardScreen(
                                 icon = Icons.Outlined.CalendarMonth,
                                 accentColor = AmberTertiary,
                                 modifier = Modifier.weight(1f),
+                            )
+                        }
+                    } else if (stackMoneyKpis) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            MetricCard(
+                                title = if (isFa) "فروش امروز" else "Today",
+                                value = money(metrics.todaySales),
+                                icon = Icons.Outlined.Today,
+                                accentColor = MintSecondary,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            MetricCard(
+                                title = if (isFa) "فروش دیروز" else "Yesterday",
+                                value = money(metrics.yesterdaySales),
+                                icon = Icons.Outlined.History,
+                                accentColor = PlumPrimaryLight,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            MetricCard(
+                                title = if (isFa) "فروش هفته جاری" else "This Week",
+                                value = money(metrics.weekSales),
+                                icon = Icons.Outlined.DateRange,
+                                accentColor = StatusProcessing,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            MetricCard(
+                                title = if (isFa) "فروش ماه جاری" else "This Month",
+                                value = money(metrics.monthSales),
+                                icon = Icons.Outlined.CalendarMonth,
+                                accentColor = AmberTertiary,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     } else {
@@ -589,6 +625,43 @@ fun DashboardScreen(
                             )
                         }
                     }
+                } else if (stackCountKpis) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            MetricCard(
+                                title = strings.productsCount,
+                                value = num(metrics.productsCount),
+                                icon = Icons.Outlined.Inventory2,
+                                accentColor = PlumPrimary,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            MetricCard(
+                                title = strings.customersCount,
+                                value = num(metrics.customersCount),
+                                icon = Icons.Outlined.People,
+                                accentColor = MintSecondary,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            MetricCard(
+                                title = strings.outOfStock,
+                                value = num(metrics.outOfStockCount),
+                                icon = Icons.Outlined.RemoveShoppingCart,
+                                accentColor = CrimsonError,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onNavigateInventory() },
+                            )
+                            MetricCard(
+                                title = strings.lowStock,
+                                value = num(metrics.lowStockCount),
+                                icon = Icons.Outlined.WarningAmber,
+                                accentColor = AmberTertiary,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onNavigateInventory() },
+                            )
+                        }
+                    }
                 } else {
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -642,50 +715,101 @@ fun DashboardScreen(
                             ) {
                                 SectionHeader(title = strings.topProducts)
                                 metrics.topProducts.forEachIndexed { index, item ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(28.dp)
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
+                                    val priceText = money(item.total)
+                                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                        val stackPrice = shouldStackRow(maxWidth, fontScale, 300f)
+                                        if (stackPrice) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(28.dp)
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .background(MaterialTheme.colorScheme.primaryContainer),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Text(
+                                                            text = num(index + 1),
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                            fontWeight = FontWeight.Bold,
+                                                        )
+                                                    }
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = item.name,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            fontWeight = FontWeight.Medium,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        Text(
+                                                            text = if (isFa) "${num(item.quantity)} عدد فروخته‌شده" else "${item.quantity} sold",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        )
+                                                    }
+                                                }
                                                 Text(
-                                                    text = num(index + 1),
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    text = priceText,
+                                                    style = MaterialTheme.typography.labelLarge,
                                                     fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.padding(start = 38.dp),
                                                 )
                                             }
-                                            Column {
+                                        } else {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                    modifier = Modifier.weight(1f),
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(28.dp)
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .background(MaterialTheme.colorScheme.primaryContainer),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Text(
+                                                            text = num(index + 1),
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                            fontWeight = FontWeight.Bold,
+                                                        )
+                                                    }
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = item.name,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            fontWeight = FontWeight.Medium,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        Text(
+                                                            text = if (isFa) "${num(item.quantity)} عدد فروخته‌شده" else "${item.quantity} sold",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        )
+                                                    }
+                                                }
+                                                Spacer(Modifier.width(8.dp))
                                                 Text(
-                                                    text = item.name,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = FontWeight.Medium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                Text(
-                                                    text = if (isFa) "${num(item.quantity)} عدد فروخته‌شده" else "${item.quantity} sold",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    text = priceText,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary,
                                                 )
                                             }
                                         }
-                                        Text(
-                                            text = money(item.total),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary,
-                                        )
                                     }
                                     if (index < metrics.topProducts.lastIndex) {
                                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -842,8 +966,6 @@ private fun HeroRevenueCard(
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                     if (compText != null) {
                         Spacer(Modifier.height(2.dp))
@@ -858,22 +980,49 @@ private fun HeroRevenueCard(
                     Spacer(Modifier.height(14.dp))
                     HorizontalDivider(color = Color.White.copy(alpha = 0.16f))
                     Spacer(Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        HeroMiniStat(
-                            label = strings.grossSales,
-                            value = money(metrics.grossSales),
-                        )
-                        HeroMiniStat(
-                            label = strings.ordersCount,
-                            value = num(metrics.ordersCount),
-                        )
-                        HeroMiniStat(
-                            label = strings.avgOrderValue,
-                            value = money(metrics.averageOrderValue),
-                        )
+                    val fontScale = LocalDensity.current.fontScale
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val stackStats = shouldStackRow(maxWidth, fontScale, 340f)
+                        if (stackStats) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                HeroMiniStat(
+                                    label = strings.grossSales,
+                                    value = money(metrics.grossSales),
+                                )
+                                HeroMiniStat(
+                                    label = strings.ordersCount,
+                                    value = num(metrics.ordersCount),
+                                )
+                                HeroMiniStat(
+                                    label = strings.avgOrderValue,
+                                    value = money(metrics.averageOrderValue),
+                                )
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                HeroMiniStat(
+                                    label = strings.grossSales,
+                                    value = money(metrics.grossSales),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                HeroMiniStat(
+                                    label = strings.ordersCount,
+                                    value = num(metrics.ordersCount),
+                                    modifier = Modifier.weight(0.7f),
+                                )
+                                HeroMiniStat(
+                                    label = strings.avgOrderValue,
+                                    value = money(metrics.averageOrderValue),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -916,8 +1065,8 @@ private fun FinancialBreakdownCard(
 }
 
 @Composable
-private fun HeroMiniStat(label: String, value: String) {
-    Column {
+private fun HeroMiniStat(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
@@ -928,32 +1077,25 @@ private fun HeroMiniStat(label: String, value: String) {
             style = MaterialTheme.typography.titleSmall,
             color = Color.White,
             fontWeight = FontWeight.Bold,
-            maxLines = 1,
         )
     }
 }
 
 @Composable
 private fun FinancialRow(label: String, value: String, valueColor: Color) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = valueColor,
-        )
-    }
+    AdaptiveKeyValueRow(
+        label = label,
+        value = value,
+        labelStyle = MaterialTheme.typography.bodyMedium,
+        valueStyle = MaterialTheme.typography.bodyMedium,
+        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        valueColor = valueColor,
+        valueFontWeight = FontWeight.SemiBold,
+        minEffectiveWidthDp = 280f,
+    )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OrderSummaryMiniRow(
     order: Order,
@@ -963,23 +1105,25 @@ private fun OrderSummaryMiniRow(
     formattedDate: String,
     onClick: () -> Unit,
 ) {
+    val fontScale = LocalDensity.current.fontScale
     WooCard(onClick = onClick) {
-        Row(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+            val stackPrice = shouldStackRow(maxWidth, fontScale, 320f)
+            val orderHeader: @Composable () -> Unit = {
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = "#${PersianNumbers.formatDigits(order.number, isFa)}",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
+                        softWrap = false,
                     )
                     OrderStatusBadge(status = order.status, isFa = isFa, customLabel = customStatusLabel)
                 }
@@ -987,7 +1131,7 @@ private fun OrderSummaryMiniRow(
                 Text(
                     text = order.customerDisplayName,
                     style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
+                    maxLines = if (stackPrice) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
@@ -996,12 +1140,37 @@ private fun OrderSummaryMiniRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Text(
-                text = formattedTotal,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-            )
+            if (stackPrice) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    orderHeader()
+                    Text(
+                        text = formattedTotal,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        orderHeader()
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = formattedTotal,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
         }
     }
 }

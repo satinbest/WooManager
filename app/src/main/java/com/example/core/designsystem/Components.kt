@@ -18,11 +18,15 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -58,6 +62,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -161,6 +166,7 @@ fun WooCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MetricCard(
     title: String,
@@ -183,7 +189,7 @@ fun MetricCard(
                     text = title,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
@@ -209,14 +215,12 @@ fun MetricCard(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             if (!subtitle.isNullOrBlank() || !deltaLabel.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     if (!deltaLabel.isNullOrBlank()) {
                         val badgeColor = when (deltaPositive) {
@@ -228,7 +232,7 @@ fun MetricCard(
                             color = badgeColor.copy(alpha = 0.14f),
                             shape = RoundedCornerShape(6.dp),
                         ) {
-                            Text(
+                            SingleLineLabel(
                                 text = deltaLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = badgeColor,
@@ -241,8 +245,6 @@ fun MetricCard(
                             text = subtitle,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -268,10 +270,12 @@ fun SectionHeader(
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
         )
         if (actionText != null && onActionClick != null) {
+            Spacer(modifier = Modifier.width(6.dp))
             TextButton(onClick = onActionClick) {
-                Text(
+                SingleLineLabel(
                     text = actionText,
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
@@ -305,13 +309,11 @@ fun OrderStatusBadge(
                     .clip(CircleShape)
                     .background(color),
             )
-            Text(
+            SingleLineLabel(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 color = color,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -370,7 +372,7 @@ fun StockStatusBadge(
         color = color.copy(alpha = 0.14f),
         shape = RoundedCornerShape(8.dp),
     ) {
-        Text(
+        SingleLineLabel(
             text = label,
             style = MaterialTheme.typography.labelMedium,
             color = color,
@@ -387,41 +389,86 @@ fun OfflineBanner(
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
+    val fontScale = LocalDensity.current.fontScale
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.tertiaryContainer,
         shape = RoundedCornerShape(12.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.CloudOff,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                modifier = Modifier.size(18.dp),
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = strings.offlineBanner,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                )
-                if (!lastSyncLabel.isNullOrBlank()) {
-                    Text(
-                        text = "${strings.lastSyncPrefix} $lastSyncLabel",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.8f),
-                    )
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val stackAction = onRetry != null && shouldStackRow(maxWidth, fontScale, 320f)
+            if (stackAction) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CloudOff,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.offlineBanner,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            )
+                            if (!lastSyncLabel.isNullOrBlank()) {
+                                Text(
+                                    text = "${strings.lastSyncPrefix} $lastSyncLabel",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.8f),
+                                )
+                            }
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onRetry!!,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        SingleLineLabel(strings.retry, style = MaterialTheme.typography.labelMedium)
+                    }
                 }
-            }
-            if (onRetry != null) {
-                TextButton(onClick = onRetry) {
-                    Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(strings.retry, style = MaterialTheme.typography.labelMedium)
+            } else {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CloudOff,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.offlineBanner,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                        if (!lastSyncLabel.isNullOrBlank()) {
+                            Text(
+                                text = "${strings.lastSyncPrefix} $lastSyncLabel",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.8f),
+                            )
+                        }
+                    }
+                    if (onRetry != null) {
+                        TextButton(onClick = onRetry) {
+                            Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            SingleLineLabel(strings.retry, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
             }
         }
@@ -499,7 +546,7 @@ fun EmptyStateView(
                 onClick = onAction,
                 modifier = Modifier.testTag("empty_state_action_button"),
             ) {
-                Text(actionLabel)
+                SingleLineLabel(actionLabel)
             }
         }
     }
@@ -572,7 +619,7 @@ fun ErrorStateView(
             ) {
                 Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(strings.retry)
+                SingleLineLabel(strings.retry)
             }
         }
     }
@@ -588,11 +635,11 @@ fun ConfirmActionDialog(
     onDismiss: () -> Unit,
 ) {
     val strings = LocalAppStrings.current
-    AlertDialog(
+    ResponsiveFormDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+        title = { Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) },
         text = { Text(message, style = MaterialTheme.typography.bodyMedium) },
-        confirmButton = {
+        confirmButton = { mod ->
             Button(
                 onClick = onConfirm,
                 colors = if (isDestructive) {
@@ -600,11 +647,11 @@ fun ConfirmActionDialog(
                 } else {
                     ButtonDefaults.buttonColors()
                 },
-                modifier = Modifier.testTag("confirm_dialog_button"),
-            ) { Text(confirmText) }
+                modifier = mod.testTag("confirm_dialog_button"),
+            ) { SingleLineLabel(confirmText) }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(strings.cancel) }
+        dismissButton = { mod ->
+            TextButton(onClick = onDismiss, modifier = mod) { SingleLineLabel(strings.cancel) }
         },
     )
 }
@@ -685,20 +732,28 @@ fun WooAreaLineChart(
                 drawCircle(color = Color.White, radius = 2.dp.toPx() * anim, center = offset)
             }
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            val stride = (points.size / 5).coerceAtLeast(1)
-            points.forEachIndexed { idx, pt ->
-                if (idx % stride == 0 || idx == points.lastIndex) {
-                    Text(
-                        text = pt.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+        val fontScale = LocalDensity.current.fontScale
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val maxLabels = when {
+                effectiveWidthDp(maxWidth, fontScale) < 230f -> 3
+                effectiveWidthDp(maxWidth, fontScale) < 300f -> 4
+                else -> 5
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                val stride = (points.size / maxLabels).coerceAtLeast(1)
+                points.forEachIndexed { idx, pt ->
+                    if (idx % stride == 0 || idx == points.lastIndex) {
+                        SingleLineLabel(
+                            text = pt.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -746,19 +801,26 @@ fun WooBarChart(
                 )
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceAround,
-        ) {
-            val stride = (points.size / 6).coerceAtLeast(1)
-            points.forEachIndexed { i, pt ->
-                if (i % stride == 0 || i == points.lastIndex) {
-                    Text(
-                        text = pt.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
+        val fontScale = LocalDensity.current.fontScale
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val maxLabels = when {
+                effectiveWidthDp(maxWidth, fontScale) < 230f -> 3
+                effectiveWidthDp(maxWidth, fontScale) < 300f -> 4
+                else -> 6
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceAround,
+            ) {
+                val stride = (points.size / maxLabels).coerceAtLeast(1)
+                points.forEachIndexed { i, pt ->
+                    if (i % stride == 0 || i == points.lastIndex) {
+                        SingleLineLabel(
+                            text = pt.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -784,35 +846,10 @@ fun WooDonutChart(
     }
     val anim = progress.value
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .animateContentSize(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Canvas(modifier = Modifier.size(120.dp)) {
-            val stroke = 20.dp.toPx()
-            val inset = stroke / 2f
-            val arcSize = Size(size.width - stroke, size.height - stroke)
-            var startAngle = -90f
-            activeSegments.forEach { seg ->
-                val fullSweep = (seg.value / total) * 360f
-                val animatedSweep = (fullSweep - 2f).coerceAtLeast(1f) * anim
-                drawArc(
-                    color = seg.color,
-                    startAngle = startAngle,
-                    sweepAngle = animatedSweep,
-                    useCenter = false,
-                    topLeft = Offset(inset, inset),
-                    size = arcSize,
-                    style = Stroke(width = stroke, cap = StrokeCap.Butt),
-                )
-                startAngle += fullSweep
-            }
-        }
+    val fontScale = LocalDensity.current.fontScale
+    val legend: @Composable (Modifier) -> Unit = { legendMod ->
         Column(
-            modifier = Modifier.weight(1f),
+            modifier = legendMod,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             activeSegments.forEach { seg ->
@@ -838,14 +875,61 @@ fun WooDonutChart(
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
                     }
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         text = "${seg.value.toInt()} ($pct%)",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        softWrap = false,
                     )
                 }
+            }
+        }
+    }
+    val chart: @Composable () -> Unit = {
+        Canvas(modifier = Modifier.size(120.dp)) {
+            val stroke = 20.dp.toPx()
+            val inset = stroke / 2f
+            val arcSize = Size(size.width - stroke, size.height - stroke)
+            var startAngle = -90f
+            activeSegments.forEach { seg ->
+                val fullSweep = (seg.value / total) * 360f
+                val animatedSweep = (fullSweep - 2f).coerceAtLeast(1f) * anim
+                drawArc(
+                    color = seg.color,
+                    startAngle = startAngle,
+                    sweepAngle = animatedSweep,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(width = stroke, cap = StrokeCap.Butt),
+                )
+                startAngle += fullSweep
+            }
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxWidth().animateContentSize()) {
+        if (shouldStackRow(maxWidth, fontScale, 320f)) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                chart()
+                legend(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                chart()
+                legend(Modifier.weight(1f))
             }
         }
     }

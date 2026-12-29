@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -88,10 +89,12 @@ fun ReportsScreen(
         },
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
+        val fontScale = LocalDensity.current.fontScale
         BoxWithConstraints(
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
             val isWide = maxWidth >= 700.dp
+            val stackMoneyKpis = shouldStackPair(maxWidth - 32.dp, fontScale, 390f)
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -106,7 +109,7 @@ fun ReportsScreen(
                             FilterChip(
                                 selected = dash.selectedRange == range,
                                 onClick = { viewModel.setDashboardRange(range) },
-                                label = { Text(if (isFa) range.labelFa else range.labelEn) },
+                                label = { SingleLineLabel(if (isFa) range.labelFa else range.labelEn) },
                             )
                         }
                     }
@@ -121,6 +124,11 @@ fun ReportsScreen(
                             MetricCard(strings.refunds, money(m.refundsTotal), Icons.Outlined.CurrencyExchange, CrimsonError, Modifier.weight(1f))
                         }
                     }
+                } else if (stackMoneyKpis) {
+                    item { MetricCard(strings.grossSales, money(m.grossSales), Icons.Outlined.Payments, PlumPrimary, Modifier.fillMaxWidth()) }
+                    item { MetricCard(strings.netSales, money(m.netSales), Icons.Outlined.TrendingUp, MintSecondary, Modifier.fillMaxWidth()) }
+                    item { MetricCard(strings.discount, money(m.discountTotal), Icons.Outlined.LocalOffer, AmberTertiary, Modifier.fillMaxWidth()) }
+                    item { MetricCard(strings.refunds, money(m.refundsTotal), Icons.Outlined.CurrencyExchange, CrimsonError, Modifier.fillMaxWidth()) }
                 } else {
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -240,11 +248,11 @@ fun ReportsScreen(
                             if (isFa) "اشتراک‌گذاری CSV" else "Share CSV",
                         )
                     },
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
                     Icon(Icons.Outlined.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(if (isFa) "دریافت و اشتراک‌گذاری خروجی CSV" else "Export & Share CSV Report")
+                    SingleLineLabel(if (isFa) "خروجی و اشتراک CSV" else "Export & Share CSV")
                 }
             }
         }
@@ -254,11 +262,14 @@ fun ReportsScreen(
 
 @Composable
 private fun ReportLine(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-    }
+    AdaptiveKeyValueRow(
+        label = label,
+        value = value,
+        labelStyle = MaterialTheme.typography.bodyMedium,
+        valueStyle = MaterialTheme.typography.bodyMedium,
+        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        valueColor = MaterialTheme.colorScheme.onSurface,
+        valueFontWeight = FontWeight.Bold,
+        minEffectiveWidthDp = 280f,
+    )
 }

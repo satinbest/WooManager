@@ -21,15 +21,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
+import com.example.core.designsystem.AdaptiveTwoButtonRow
 import com.example.core.designsystem.SectionHeader
+import com.example.core.designsystem.SingleLineLabel
 import com.example.core.designsystem.StoreFaviconAvatar
 import com.example.core.designsystem.WooCard
+import com.example.core.designsystem.shouldStackRow
 import com.example.core.localization.AppLanguage
 import com.example.core.localization.JalaliCalendar
 import com.example.core.localization.PersianNumbers
@@ -43,7 +47,7 @@ import com.example.ui.theme.StatusOnHold
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun StoreHealthScreen(
     storeId: String?,
@@ -200,37 +204,43 @@ fun StoreHealthScreen(
                                     .fillMaxWidth()
                                     .testTag("health_overall_status_badge"),
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    itemVerticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                            .background(statusVisual.color.copy(alpha = 0.18f)),
-                                        contentAlignment = Alignment.Center,
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        Icon(
-                                            imageVector = statusVisual.icon,
-                                            contentDescription = snapshot.status.label(settings.language),
-                                            tint = statusVisual.color,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (isFa) "وضعیت کلی اتصال" else "Overall Status",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                        Text(
-                                            text = snapshot.status.label(settings.language),
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = statusVisual.color,
-                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(statusVisual.color.copy(alpha = 0.18f)),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = statusVisual.icon,
+                                                contentDescription = snapshot.status.label(settings.language),
+                                                tint = statusVisual.color,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                        Column {
+                                            Text(
+                                                text = if (isFa) "وضعیت کلی اتصال" else "Overall Status",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            Text(
+                                                text = snapshot.status.label(settings.language),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = statusVisual.color,
+                                            )
+                                        }
                                     }
                                     if (snapshot.checkedAt > 0L) {
                                         Text(
@@ -242,60 +252,59 @@ fun StoreHealthScreen(
                                 }
                             }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Button(
-                                    onClick = { viewModel.runStoreHealthCheck(targetStore) },
-                                    enabled = !isChecking,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("health_test_connection_button"),
-                                ) {
-                                    if (isChecking) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.onPrimary,
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(if (isFa) "در حال بررسی..." else "Testing...")
-                                    } else {
-                                        Icon(Icons.Outlined.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(if (isFa) "بررسی اتصال" else "Test Connection")
+                            AdaptiveTwoButtonRow(
+                                spacing = 8.dp,
+                                minEffectivePerButtonDp = 148f,
+                                primaryFirstWhenStacked = true,
+                                primary = { m ->
+                                    Button(
+                                        onClick = { viewModel.runStoreHealthCheck(targetStore) },
+                                        enabled = !isChecking,
+                                        modifier = m.testTag("health_test_connection_button"),
+                                    ) {
+                                        if (isChecking) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            SingleLineLabel(if (isFa) "در حال بررسی..." else "Testing...")
+                                        } else {
+                                            Icon(Icons.Outlined.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            SingleLineLabel(if (isFa) "بررسی اتصال" else "Test Connection")
+                                        }
                                     }
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        val report = DiagnosticReportBuilder.build(
-                                            snapshot = snapshot,
-                                            storeBaseUrl = targetStore.baseUrl,
-                                            appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                                            androidVersion = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
-                                            notificationPermissionGranted = notifPermissionGranted,
-                                            workManagerStatus = bgSyncStatus,
-                                            calendarType = settings.calendarType,
-                                            language = settings.language,
-                                        )
-                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        clipboard.setPrimaryClip(ClipData.newPlainText("WooManager Diagnostic Report", report))
-                                        viewModel.emitMessage(
-                                            if (isFa) "گزارش عیب‌یابی (بدون کلیدهای محرمانه) کپی شد."
-                                            else "Sanitized diagnostic report copied."
-                                        )
-                                    },
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("health_copy_report_button"),
-                                ) {
-                                    Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (isFa) "کپی گزارش" else "Copy Report")
-                                }
-                            }
+                                },
+                                secondary = { m ->
+                                    OutlinedButton(
+                                        onClick = {
+                                            val report = DiagnosticReportBuilder.build(
+                                                snapshot = snapshot,
+                                                storeBaseUrl = targetStore.baseUrl,
+                                                appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                                                androidVersion = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+                                                notificationPermissionGranted = notifPermissionGranted,
+                                                workManagerStatus = bgSyncStatus,
+                                                calendarType = settings.calendarType,
+                                                language = settings.language,
+                                            )
+                                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            clipboard.setPrimaryClip(ClipData.newPlainText("WooManager Diagnostic Report", report))
+                                            viewModel.emitMessage(
+                                                if (isFa) "گزارش عیب‌یابی (بدون کلیدهای محرمانه) کپی شد."
+                                                else "Sanitized diagnostic report copied."
+                                            )
+                                        },
+                                        modifier = m.testTag("health_copy_report_button"),
+                                    ) {
+                                        Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        SingleLineLabel(if (isFa) "کپی گزارش" else "Copy Report")
+                                    }
+                                },
+                            )
                         }
                     }
                 }
@@ -322,10 +331,11 @@ fun StoreHealthScreen(
                                         color = statusVisual.color.copy(alpha = 0.12f),
                                         shape = RoundedCornerShape(8.dp),
                                     ) {
-                                        Row(
+                                        FlowRow(
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            itemVerticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             Icon(
                                                 Icons.Outlined.Info,
@@ -532,30 +542,62 @@ private fun HealthRow(
     value: String,
     accent: Color,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = accent,
-            modifier = Modifier.size(18.dp),
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        if (shouldStackRow(maxWidth, fontScale, 320f)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(start = 28.dp),
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }

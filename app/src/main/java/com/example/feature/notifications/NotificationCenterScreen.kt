@@ -28,8 +28,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.designsystem.AdaptiveChipFlowRow
 import com.example.core.designsystem.ConfirmActionDialog
 import com.example.core.designsystem.EmptyStateView
+import com.example.core.designsystem.SingleLineLabel
 import com.example.core.localization.AppLanguage
 import com.example.core.localization.PersianNumbers
 import com.example.ui.WooAppViewModel
@@ -136,6 +138,7 @@ fun NotificationCenterScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             if (inSelectionMode) {
+                var showSelectionOverflow by remember { mutableStateOf(false) }
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -154,9 +157,11 @@ fun NotificationCenterScreen(
                     title = {
                         val countStr = PersianNumbers.formatDigits(selectedIds.size.toString(), isFa)
                         Text(
-                            text = if (isFa) "$countStr مورد انتخاب شد" else "$countStr selected",
+                            text = if (isFa) "$countStr مورد" else "$countStr selected",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     },
                     actions = {
@@ -173,30 +178,6 @@ fun NotificationCenterScreen(
                             )
                         }
                         IconButton(
-                            onClick = {
-                                viewModel.markNotificationsReadByIds(selectedIds.toList())
-                                selectedIds = emptySet()
-                            },
-                            modifier = Modifier.testTag("notif_bulk_mark_read_button"),
-                        ) {
-                            Icon(
-                                Icons.Outlined.MarkEmailRead,
-                                contentDescription = if (isFa) "علامت به‌عنوان خوانده‌شده" else "Mark as read",
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                viewModel.markNotificationsUnreadByIds(selectedIds.toList())
-                                selectedIds = emptySet()
-                            },
-                            modifier = Modifier.testTag("notif_bulk_mark_unread_button"),
-                        ) {
-                            Icon(
-                                Icons.Outlined.MarkEmailUnread,
-                                contentDescription = if (isFa) "علامت به‌عنوان خوانده‌نشده" else "Mark as unread",
-                            )
-                        }
-                        IconButton(
                             onClick = { showDeleteSelectedConfirm = true },
                             modifier = Modifier.testTag("notif_bulk_delete_button"),
                         ) {
@@ -205,6 +186,39 @@ fun NotificationCenterScreen(
                                 contentDescription = if (isFa) "حذف موارد انتخاب‌شده" else "Delete selected",
                                 tint = CrimsonError,
                             )
+                        }
+                        Box {
+                            IconButton(onClick = { showSelectionOverflow = true }) {
+                                Icon(
+                                    Icons.Outlined.MoreVert,
+                                    contentDescription = if (isFa) "گزینه‌های بیشتر" else "More options",
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showSelectionOverflow,
+                                onDismissRequest = { showSelectionOverflow = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(if (isFa) "علامت به‌عنوان خوانده‌شده" else "Mark as read") },
+                                    leadingIcon = { Icon(Icons.Outlined.MarkEmailRead, contentDescription = null) },
+                                    onClick = {
+                                        showSelectionOverflow = false
+                                        viewModel.markNotificationsReadByIds(selectedIds.toList())
+                                        selectedIds = emptySet()
+                                    },
+                                    modifier = Modifier.testTag("notif_bulk_mark_read_button"),
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (isFa) "علامت به‌عنوان خوانده‌نشده" else "Mark as unread") },
+                                    leadingIcon = { Icon(Icons.Outlined.MarkEmailUnread, contentDescription = null) },
+                                    onClick = {
+                                        showSelectionOverflow = false
+                                        viewModel.markNotificationsUnreadByIds(selectedIds.toList())
+                                        selectedIds = emptySet()
+                                    },
+                                    modifier = Modifier.testTag("notif_bulk_mark_unread_button"),
+                                )
+                            }
                         }
                     },
                 )
@@ -350,6 +364,7 @@ fun NotificationCenterScreen(
                                 else "Offline — saved notification history remains available.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.weight(1f),
                             )
                         }
                     }
@@ -365,7 +380,7 @@ fun NotificationCenterScreen(
                         FilterChip(
                             selected = filter.readFilter == NotificationReadFilter.ALL,
                             onClick = { viewModel.setNotificationFilter(filter.copy(readFilter = NotificationReadFilter.ALL)) },
-                            label = { Text(if (isFa) "همه" else "All") },
+                            label = { SingleLineLabel(if (isFa) "همه" else "All") },
                             modifier = Modifier.testTag("notif_filter_all"),
                         )
                     }
@@ -373,7 +388,7 @@ fun NotificationCenterScreen(
                         FilterChip(
                             selected = filter.readFilter == NotificationReadFilter.UNREAD,
                             onClick = { viewModel.setNotificationFilter(filter.copy(readFilter = NotificationReadFilter.UNREAD)) },
-                            label = { Text(if (isFa) "خوانده‌نشده" else "Unread") },
+                            label = { SingleLineLabel(if (isFa) "خوانده‌نشده" else "Unread") },
                             modifier = Modifier.testTag("notif_filter_unread"),
                         )
                     }
@@ -381,7 +396,7 @@ fun NotificationCenterScreen(
                         FilterChip(
                             selected = filter.readFilter == NotificationReadFilter.READ,
                             onClick = { viewModel.setNotificationFilter(filter.copy(readFilter = NotificationReadFilter.READ)) },
-                            label = { Text(if (isFa) "خوانده‌شده" else "Read") },
+                            label = { SingleLineLabel(if (isFa) "خوانده‌شده" else "Read") },
                             modifier = Modifier.testTag("notif_filter_read"),
                         )
                     }
@@ -395,10 +410,8 @@ fun NotificationCenterScreen(
                                         Icon(Icons.Outlined.Storefront, contentDescription = null, modifier = Modifier.size(16.dp))
                                     },
                                     label = {
-                                        Text(
+                                        SingleLineLabel(
                                             text = activeFilterStoreName ?: (if (isFa) "همه فروشگاه‌ها" else "All stores"),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     },
                                     modifier = Modifier.testTag("notif_filter_store_chip"),
@@ -441,7 +454,7 @@ fun NotificationCenterScreen(
                             onClick = {
                                 viewModel.setNotificationFilter(filter.copy(category = if (selected) null else cat))
                             },
-                            label = { Text(cat.label(settings.language)) },
+                            label = { SingleLineLabel(cat.label(settings.language)) },
                             modifier = Modifier.testTag("notif_filter_cat_${cat.wireValue}"),
                         )
                     }
@@ -490,9 +503,9 @@ fun NotificationCenterScreen(
                             if (hasActiveFilter) {
                                 OutlinedButton(
                                     onClick = { viewModel.setNotificationFilter(NotificationFilterState()) },
-                                    modifier = Modifier.testTag("notif_reset_filters_button"),
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("notif_reset_filters_button"),
                                 ) {
-                                    Text(if (isFa) "پاک کردن فیلترها" else "Reset filters")
+                                    SingleLineLabel(if (isFa) "پاک کردن فیلترها" else "Reset filters")
                                 }
                             }
                         }
@@ -794,15 +807,12 @@ private fun NotificationHistoryCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                AdaptiveChipFlowRow(horizontalSpacing = 8.dp, verticalSpacing = 4.dp) {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                         shape = RoundedCornerShape(6.dp),
                     ) {
-                        Text(
+                        SingleLineLabel(
                             text = if (isStoreRemoved) {
                                 "${record.storeName} (${if (isFa) "حذف‌شده" else "Removed"})"
                             } else {
@@ -810,8 +820,6 @@ private fun NotificationHistoryCard(
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
@@ -819,7 +827,7 @@ private fun NotificationHistoryCard(
                         text = relTime,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }

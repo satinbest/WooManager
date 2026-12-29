@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -17,8 +18,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.common.InvoiceDisplayOptions
 import com.example.core.common.InvoiceSellerProfile
+import com.example.core.designsystem.AdaptiveChipFlowRow
+import com.example.core.designsystem.AdaptiveTwoButtonRow
 import com.example.core.designsystem.SectionHeader
+import com.example.core.designsystem.SingleLineLabel
 import com.example.core.designsystem.WooCard
+import com.example.core.designsystem.shouldStackPair
 import com.example.core.localization.AppLanguage
 import com.example.domain.model.Address
 import com.example.domain.model.Order
@@ -82,54 +87,53 @@ fun InvoiceSettingsScreen(
                     modifier = Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Row(
+                    AdaptiveTwoButtonRow(
                         modifier = Modifier
                             .fillMaxWidth()
                             .widthIn(max = 780.dp)
                             .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = { showSamplePreview = true },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("invoice_settings_preview_button"),
-                        ) {
-                            Icon(Icons.Outlined.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (isFa) "پیش‌نمایش نمونه" else "Preview")
-                        }
-                        Button(
-                            onClick = {
-                                viewModel.saveInvoiceBuilderSettings(
-                                    sellerName = sellerName,
-                                    phone = sellerPhone,
-                                    address = sellerAddress,
-                                    postalCode = sellerPostalCode,
-                                    taxId = sellerTaxId,
-                                    footerNote = footerNote,
-                                    defaultLanguage = defaultLanguage,
-                                    defaultToman = defaultToman,
-                                    titleFa = titleFa,
-                                    titleEn = titleEn,
-                                    showQrCode = showQrCode,
-                                    showSku = showSku,
-                                    showStatus = showStatus,
-                                    showCustomerNote = showCustomerNote,
-                                    showPaymentShipping = showPaymentShipping,
-                                )
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("invoice_settings_save_button"),
-                        ) {
-                            Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (isFa) "ذخیره تنظیمات" else "Save")
-                        }
-                    }
+                        spacing = 10.dp,
+                        minEffectivePerButtonDp = 152f,
+                        primaryFirstWhenStacked = true,
+                        secondary = { btnMod ->
+                            OutlinedButton(
+                                onClick = { showSamplePreview = true },
+                                modifier = btnMod.testTag("invoice_settings_preview_button"),
+                            ) {
+                                Icon(Icons.Outlined.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                SingleLineLabel(if (isFa) "پیش‌نمایش نمونه" else "Preview")
+                            }
+                        },
+                        primary = { btnMod ->
+                            Button(
+                                onClick = {
+                                    viewModel.saveInvoiceBuilderSettings(
+                                        sellerName = sellerName,
+                                        phone = sellerPhone,
+                                        address = sellerAddress,
+                                        postalCode = sellerPostalCode,
+                                        taxId = sellerTaxId,
+                                        footerNote = footerNote,
+                                        defaultLanguage = defaultLanguage,
+                                        defaultToman = defaultToman,
+                                        titleFa = titleFa,
+                                        titleEn = titleEn,
+                                        showQrCode = showQrCode,
+                                        showSku = showSku,
+                                        showStatus = showStatus,
+                                        showCustomerNote = showCustomerNote,
+                                        showPaymentShipping = showPaymentShipping,
+                                    )
+                                },
+                                modifier = btnMod.testTag("invoice_settings_save_button"),
+                            ) {
+                                Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                SingleLineLabel(if (isFa) "ذخیره تنظیمات" else "Save")
+                            }
+                        },
+                    )
                 }
             }
         },
@@ -174,24 +178,46 @@ fun InvoiceSettingsScreen(
                             label = { Text(if (isFa) "نشانی کامل فروشگاه" else "Store Address") },
                             modifier = Modifier.fillMaxWidth().testTag("invoice_seller_address_input"),
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            OutlinedTextField(
-                                value = sellerPostalCode,
-                                onValueChange = { sellerPostalCode = it },
-                                label = { Text(if (isFa) "کد پستی" else "Postal Code") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f),
-                            )
-                            OutlinedTextField(
-                                value = sellerTaxId,
-                                onValueChange = { sellerTaxId = it },
-                                label = { Text(if (isFa) "کد اقتصادی / ملی" else "Tax ID") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f),
-                            )
+                        val fontScale = LocalDensity.current.fontScale
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            if (shouldStackPair(maxWidth, fontScale, 320f)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(
+                                        value = sellerPostalCode,
+                                        onValueChange = { sellerPostalCode = it },
+                                        label = { Text(if (isFa) "کد پستی" else "Postal Code") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    OutlinedTextField(
+                                        value = sellerTaxId,
+                                        onValueChange = { sellerTaxId = it },
+                                        label = { Text(if (isFa) "کد اقتصادی / ملی" else "Tax ID") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    OutlinedTextField(
+                                        value = sellerPostalCode,
+                                        onValueChange = { sellerPostalCode = it },
+                                        label = { Text(if (isFa) "کد پستی" else "Postal Code") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    OutlinedTextField(
+                                        value = sellerTaxId,
+                                        onValueChange = { sellerTaxId = it },
+                                        label = { Text(if (isFa) "کد اقتصادی / ملی" else "Tax ID") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -206,21 +232,21 @@ fun InvoiceSettingsScreen(
                             text = if (isFa) "زبان پیش‌فرض فاکتور PDF" else "Default PDF language",
                             style = MaterialTheme.typography.labelLarge,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AdaptiveChipFlowRow {
                             FilterChip(
                                 selected = defaultLanguage == "APP",
                                 onClick = { defaultLanguage = "APP" },
-                                label = { Text(if (isFa) "مطابق برنامه" else "App") },
+                                label = { SingleLineLabel(if (isFa) "مطابق برنامه" else "App") },
                             )
                             FilterChip(
                                 selected = defaultLanguage == "FA",
                                 onClick = { defaultLanguage = "FA" },
-                                label = { Text("فارسی") },
+                                label = { SingleLineLabel("فارسی") },
                             )
                             FilterChip(
                                 selected = defaultLanguage == "EN",
                                 onClick = { defaultLanguage = "EN" },
-                                label = { Text("English") },
+                                label = { SingleLineLabel("English") },
                             )
                         }
                         InvoiceToggleRow(

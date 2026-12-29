@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.9 (2026-12-29)
+- بهینه‌سازی چیدمان واکنش‌گرا در تمام صفحات و دیالوگ‌ها برای عرض‌های `320dp` و `360dp`، مقیاس فونت `1.0` تا `1.5` و زبان‌های فارسی (RTL) و انگلیسی (LTR).
+- جلوگیری از شکستن خط برچسب دکمه‌ها، چیپ‌ها و تب‌ها با استفاده از `SingleLineLabel`، `FlowRow` و چیدمان عمودی تمام‌عرض دکمه‌ها در فضاهای محدود (`AdaptiveTwoButtonRow` و `ResponsiveFormDialog`).
+- افزودن `Modifier.weight(1f)` به متن‌های منعطف و نمایش کامل قیمت‌ها و شماره‌های سفارش بدون برش (truncate) با چیدمان دوخطی هوشمند در عرض‌های کم یا فونت بزرگ.
+- افزودن تست‌های واحد و UI مبتنی بر Robolectric در `ResponsiveLayoutTest` برای بررسی نقاط شکست و نمایش صحیح در `320dp`، `360dp`، فونت `1.0` و `1.5` و جهت‌های RTL/LTR.
+- افزایش شماره نسخه به `versionCode = 10` / `versionName = "1.0.9"`.
+
+## 1.0.8 (2026-12-29)
+- افزودن فایل `AGENTS.md` با قوانین دائمی توسعه و انتشار پروژه.
+- حذف پوشه `releases/` و به‌روزرسانی `.gitignore` جهت جلوگیری از ثبت فایل‌های APK، کلیدهای امضا و اطلاعات حساس در مخزن.
+- به‌روزرسانی بخش دانلود `README.md` برای ارجاع مستقیم به **GitHub Releases**.
+- بهبود گردش‌کار `.github/workflows/android-build.yml`: اجرای تست‌های واحد (`testDebugUnitTest`) پیش از ساخت APK و استخراج خودکار متن یادداشت انتشار از بخش نسخه فعلی در `CHANGELOG.md`.
+- افزایش شماره نسخه به `versionCode = 9` / `versionName = "1.0.8"`.
+
 ## 1.0.7 (2026-12-28)
 - **Notification Center & Persistent History (`مرکز اعلان‌ها`):** Added a reactive **Dashboard Notification Bell** with unread badge (hidden at `0`, capped at `99+`/`۹۹+`), a dedicated **Notification Center** screen grouped chronologically into `Today`/`امروز`, `Yesterday`/`دیروز`, and localized Jalali/Gregorian dates, read/unread & store & category filters, long-press multi-selection toolbar (Select All, Mark Read/Unread, Bulk Delete), RTL/LTR-safe **Swipe-to-Delete** with immediate **Undo Snackbar**, item overflow menu, **Clear All** (with explicit confirmation) vs **Clear Current Store**, offline history availability, and removed-store indicators.
 - **Persistent Room History (`MIGRATION_1_2`):** Upgraded `WooDatabase` from `v1` → `v2` via non-destructive `MIGRATION_1_2` adding `notifications` table with indexes (`storeId`, `createdAt`, `isRead`, `type`, unique `storeId+eventKey`) plus `notified_events(notifiedAt)` index while preserving 100% of existing cached data. Notification history is strictly separated from the `notified_events` deduplication ledger so deleting, clearing, or pruning history never re-triggers old alerts.

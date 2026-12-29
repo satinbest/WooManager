@@ -9,9 +9,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -22,12 +20,16 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.core.common.ExternalActions
+import com.example.core.designsystem.AdaptiveTwoButtonRow
+import com.example.core.designsystem.ResponsiveFormDialog
 import com.example.core.designsystem.SectionHeader
+import com.example.core.designsystem.SingleLineLabel
 import com.example.core.designsystem.WooCard
 import com.example.core.localization.AppLanguage
 import com.example.core.localization.JalaliCalendar
@@ -37,6 +39,7 @@ import com.example.ui.WooAppViewModel
 import com.example.ui.theme.StatusCompleted
 import java.time.ZoneId
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppUpdateDialog(
     release: GitHubReleaseInfo,
@@ -52,7 +55,7 @@ fun AppUpdateDialog(
         else JalaliCalendar.formatDateTime(release.publishedAt, ZoneId.systemDefault(), calendarType, language)
     }
 
-    AlertDialog(
+    ResponsiveFormDialog(
         onDismissRequest = { onDismiss(false) },
         icon = {
             Icon(
@@ -63,18 +66,22 @@ fun AppUpdateDialog(
             )
         },
         title = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 Text(
                     text = if (isFa) "نسخه جدید WooManager آماده است" else "New Update Available",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(6.dp))
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer,
                     shape = RoundedCornerShape(10.dp),
                 ) {
-                    Text(
+                    SingleLineLabel(
                         text = if (isFa) {
                             "${PersianNumbers.formatDigits(currentVer, true)}  ←  ${PersianNumbers.formatDigits(release.versionName, true)}"
                         } else {
@@ -90,26 +97,22 @@ fun AppUpdateDialog(
         },
         text = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 320.dp)
-                    .verticalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (release.title.isNotBlank() || publishedLabel.isNotBlank()) {
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text(
-                            text = release.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                        if (release.title.isNotBlank()) {
+                            Text(
+                                text = release.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
                         if (publishedLabel.isNotBlank()) {
                             Text(
                                 text = publishedLabel,
@@ -166,6 +169,7 @@ fun AppUpdateDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
@@ -183,16 +187,18 @@ fun AppUpdateDialog(
                 if (release.apkDownloadUrl != null && release.apkDownloadUrl != release.htmlUrl) {
                     TextButton(
                         onClick = { ExternalActions.openHttpsUrl(context, release.htmlUrl) },
-                        modifier = Modifier.align(Alignment.Start),
+                        modifier = Modifier
+                            .align(Alignment.Start)
+                            .heightIn(min = 48.dp),
                     ) {
                         Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isFa) "مشاهده صفحه انتشار در گیت‌هاب" else "View release on GitHub")
+                        SingleLineLabel(if (isFa) "مشاهده در گیت‌هاب" else "View on GitHub")
                     }
                 }
             }
         },
-        confirmButton = {
+        confirmButton = { btnMod ->
             Button(
                 onClick = {
                     val downloadUrl = release.apkDownloadUrl
@@ -210,26 +216,27 @@ fun AppUpdateDialog(
                     }
                     onDismiss(false)
                 },
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("download_update_button"),
+                modifier = btnMod.testTag("download_update_button"),
             ) {
                 Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (isFa) "دانلود فایل APK" else "Download APK")
+                SingleLineLabel(if (isFa) "دانلود فایل APK" else "Download APK")
             }
         },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(
-                    onClick = { onDismiss(true) },
-                    modifier = Modifier.testTag("skip_update_button"),
-                ) {
-                    Text(if (isFa) "رد کردن" else "Skip")
-                }
-                TextButton(onClick = { onDismiss(false) }) {
-                    Text(if (isFa) "بعداً" else "Later")
-                }
+        extraDismissButton = { btnMod ->
+            TextButton(
+                onClick = { onDismiss(true) },
+                modifier = btnMod.testTag("skip_update_button"),
+            ) {
+                SingleLineLabel(if (isFa) "رد کردن" else "Skip")
+            }
+        },
+        dismissButton = { btnMod ->
+            TextButton(
+                onClick = { onDismiss(false) },
+                modifier = btnMod,
+            ) {
+                SingleLineLabel(if (isFa) "بعداً" else "Later")
             }
         },
     )
@@ -264,20 +271,21 @@ fun AppUpdateSectionCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 SectionHeader(
                     title = if (isFa) "بروزرسانی برنامه (GitHub Releases)" else "App Updates (GitHub Releases)",
-                    modifier = Modifier.weight(1f),
                 )
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     shape = RoundedCornerShape(8.dp),
                 ) {
-                    Text(
+                    SingleLineLabel(
                         text = if (isFa) {
                             "نسخه ${PersianNumbers.formatDigits(BuildConfig.VERSION_NAME, true)}"
                         } else {
@@ -321,7 +329,9 @@ fun AppUpdateSectionCard(
                 Text(
                     text = if (isFa) "بررسی خودکار هنگام باز کردن برنامه" else "Auto-check on launch",
                     style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
                 )
+                Spacer(Modifier.width(8.dp))
                 Switch(
                     checked = settings.autoCheckUpdates,
                     onCheckedChange = { viewModel.setAutoCheckUpdates(it) },
@@ -357,9 +367,11 @@ fun AppUpdateSectionCard(
                             }
                             TextButton(
                                 onClick = { viewModel.openUpdateDialog() },
-                                modifier = Modifier.testTag("view_available_update_button"),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("view_available_update_button"),
                             ) {
-                                Text(if (isFa) "مشاهده" else "View")
+                                SingleLineLabel(if (isFa) "مشاهده" else "View")
                             }
                         }
                     }
@@ -387,6 +399,7 @@ fun AppUpdateSectionCard(
                             text = if (isFa) "شما روی آخرین نسخه (${updateState.upToDateTag}) هستید."
                             else "You are on the latest release (${updateState.upToDateTag}).",
                             style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
@@ -407,16 +420,65 @@ fun AppUpdateSectionCard(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            val rel = updateState.availableRelease
+            if (rel != null && rel.hasApkAsset) {
+                AdaptiveTwoButtonRow(
+                    minEffectivePerButtonDp = 148f,
+                    primaryFirstWhenStacked = true,
+                    primary = { btnMod ->
+                        Button(
+                            onClick = { viewModel.saveGithubRepoSlug(repoInput, checkNow = true) },
+                            enabled = !updateState.isChecking,
+                            modifier = btnMod.testTag("save_and_check_update_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (updateState.isChecking) Icons.Outlined.Sync else Icons.Outlined.SystemUpdateAlt,
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .rotate(spin),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            SingleLineLabel(
+                                if (updateState.isChecking) {
+                                    if (isFa) "در حال بررسی..." else "Checking..."
+                                } else {
+                                    if (isFa) "ذخیره و بررسی" else "Check Update"
+                                },
+                            )
+                        }
+                    },
+                    secondary = { btnMod ->
+                        FilledTonalButton(
+                            onClick = {
+                                ExternalActions.downloadApkViaSystemManager(
+                                    context = context,
+                                    url = rel.apkDownloadUrl!!,
+                                    fileName = rel.safeApkFileName,
+                                    title = rel.safeApkFileName,
+                                    description = if (isFa) "در حال دانلود فایل APK نسخه ${rel.versionName}"
+                                    else "Downloading WooManager ${rel.versionName} APK",
+                                )
+                                viewModel.emitMessage(
+                                    if (isFa) "دانلود ${rel.safeApkFileName} آغاز شد؛ پس از اتمام روی اعلان آن بزنید."
+                                    else "Downloading ${rel.safeApkFileName}; tap the notification when done."
+                                )
+                            },
+                            modifier = btnMod.testTag("quick_download_update_button"),
+                        ) {
+                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            SingleLineLabel(if (isFa) "دانلود APK" else "Get APK")
+                        }
+                    },
+                )
+            } else {
                 Button(
                     onClick = { viewModel.saveGithubRepoSlug(repoInput, checkNow = true) },
                     enabled = !updateState.isChecking,
                     modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .testTag("save_and_check_update_button"),
                 ) {
                     Icon(
@@ -427,40 +489,13 @@ fun AppUpdateSectionCard(
                             .rotate(spin),
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text(
+                    SingleLineLabel(
                         if (updateState.isChecking) {
                             if (isFa) "در حال بررسی..." else "Checking..."
                         } else {
                             if (isFa) "ذخیره و بررسی" else "Check Update"
                         },
-                        maxLines = 1,
                     )
-                }
-                val rel = updateState.availableRelease
-                if (rel != null && rel.hasApkAsset) {
-                    FilledTonalButton(
-                        onClick = {
-                            ExternalActions.downloadApkViaSystemManager(
-                                context = context,
-                                url = rel.apkDownloadUrl!!,
-                                fileName = rel.safeApkFileName,
-                                title = rel.safeApkFileName,
-                                description = if (isFa) "در حال دانلود فایل APK نسخه ${rel.versionName}"
-                                else "Downloading WooManager ${rel.versionName} APK",
-                            )
-                            viewModel.emitMessage(
-                                if (isFa) "دانلود ${rel.safeApkFileName} آغاز شد؛ پس از اتمام روی اعلان آن بزنید."
-                                else "Downloading ${rel.safeApkFileName}; tap the notification when done."
-                            )
-                        },
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("quick_download_update_button"),
-                    ) {
-                        Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isFa) "دانلود APK" else "Get APK")
-                    }
                 }
             }
         }

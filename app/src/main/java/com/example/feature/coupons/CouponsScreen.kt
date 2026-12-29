@@ -15,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -66,7 +67,7 @@ fun CouponsScreen(
                 ExtendedFloatingActionButton(
                     onClick = { editingCoupon = null; showEditor = true },
                     icon = { Icon(Icons.Outlined.Add, contentDescription = null) },
-                    text = { Text(if (isFa) "کد تخفیف جدید" else "New Coupon") },
+                    text = { SingleLineLabel(if (isFa) "کد تخفیف جدید" else "New Coupon") },
                     modifier = Modifier.testTag("create_coupon_fab"),
                 )
             }
@@ -108,9 +109,9 @@ fun CouponsScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        AdaptiveChipFlowRow(horizontalSpacing = 8.dp, verticalSpacing = 4.dp) {
                                             Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(8.dp)) {
-                                                Text(
+                                                SingleLineLabel(
                                                     text = coupon.code.uppercase(),
                                                     style = MaterialTheme.typography.titleSmall,
                                                     fontWeight = FontWeight.Bold,
@@ -214,49 +215,80 @@ private fun CouponEditorDialog(
     var minAmount by remember { mutableStateOf(coupon?.minimumAmount.orEmpty()) }
     var maxAmount by remember { mutableStateOf(coupon?.maximumAmount.orEmpty()) }
 
-    AlertDialog(
+    val fontScale = LocalDensity.current.fontScale
+    ResponsiveFormDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (coupon == null) (if (isFa) "کد تخفیف جدید" else "New Coupon") else (if (isFa) "ویرایش کد تخفیف" else "Edit Coupon")) },
+        title = {
+            Text(
+                if (coupon == null) (if (isFa) "کد تخفیف جدید" else "New Coupon") else (if (isFa) "ویرایش کد تخفیف" else "Edit Coupon"),
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(code, { code = it }, label = { Text(if (isFa) "کد تخفیف" else "Coupon Code") }, singleLine = true)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(listOf("percent" to (if (isFa) "درصدی" else "Percent"), "fixed_cart" to (if (isFa) "سبد" else "Cart"), "fixed_product" to (if (isFa) "محصول" else "Product"))) { (k, label) ->
-                        FilterChip(selected = type == k, onClick = { type = k }, label = { Text(label) })
+            OutlinedTextField(code, { code = it }, label = { Text(if (isFa) "کد تخفیف" else "Coupon Code") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            AdaptiveChipFlowRow(horizontalSpacing = 6.dp, verticalSpacing = 4.dp) {
+                listOf(
+                    "percent" to (if (isFa) "درصدی" else "Percent"),
+                    "fixed_cart" to (if (isFa) "سبد" else "Cart"),
+                    "fixed_product" to (if (isFa) "محصول" else "Product"),
+                ).forEach { (k, label) ->
+                    FilterChip(selected = type == k, onClick = { type = k }, label = { SingleLineLabel(label) })
+                }
+            }
+            OutlinedTextField(amount, { amount = it }, label = { Text(if (isFa) "مقدار تخفیف" else "Amount") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(desc, { desc = it }, label = { Text(if (isFa) "توضیحات" else "Description") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(expiry, { expiry = it }, label = { Text(if (isFa) "انقضا (YYYY-MM-DD)" else "Expiry (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                if (shouldStackPair(maxWidth, fontScale, 320f)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(usageLimit, { usageLimit = it }, label = { Text(if (isFa) "محدودیت کل" else "Usage Limit") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(perUserLimit, { perUserLimit = it }, label = { Text(if (isFa) "هر مشتری" else "Per User") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(usageLimit, { usageLimit = it }, label = { Text(if (isFa) "محدودیت کل" else "Usage Limit") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(perUserLimit, { perUserLimit = it }, label = { Text(if (isFa) "هر مشتری" else "Per User") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                     }
                 }
-                OutlinedTextField(amount, { amount = it }, label = { Text(if (isFa) "مقدار تخفیف" else "Amount") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                OutlinedTextField(desc, { desc = it }, label = { Text(if (isFa) "توضیحات" else "Description") })
-                OutlinedTextField(expiry, { expiry = it }, label = { Text(if (isFa) "انقضا (YYYY-MM-DD)" else "Expiry (YYYY-MM-DD)") }, singleLine = true)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(usageLimit, { usageLimit = it }, label = { Text(if (isFa) "محدودیت کل" else "Usage Limit") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(perUserLimit, { perUserLimit = it }, label = { Text(if (isFa) "هر مشتری" else "Per User") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(minAmount, { minAmount = it }, label = { Text(if (isFa) "حداقل خرید" else "Min Spend") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(maxAmount, { maxAmount = it }, label = { Text(if (isFa) "حداکثر خرید" else "Max Spend") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+            }
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                if (shouldStackPair(maxWidth, fontScale, 320f)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(minAmount, { minAmount = it }, label = { Text(if (isFa) "حداقل خرید" else "Min Spend") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(maxAmount, { maxAmount = it }, label = { Text(if (isFa) "حداکثر خرید" else "Max Spend") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(minAmount, { minAmount = it }, label = { Text(if (isFa) "حداقل خرید" else "Min Spend") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(maxAmount, { maxAmount = it }, label = { Text(if (isFa) "حداکثر خرید" else "Max Spend") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    }
                 }
             }
         },
-        confirmButton = {
-            Button(onClick = {
-                if (code.isBlank() || amount.isBlank()) return@Button
-                val payload = mutableMapOf<String, Any?>(
-                    "code" to code.trim(),
-                    "discount_type" to type,
-                    "amount" to amount.trim(),
-                    "description" to desc.trim(),
-                )
-                if (expiry.isNotBlank()) payload["date_expires"] = expiry.trim()
-                usageLimit.toIntOrNull()?.let { payload["usage_limit"] = it }
-                perUserLimit.toIntOrNull()?.let { payload["usage_limit_per_user"] = it }
-                if (minAmount.isNotBlank()) payload["minimum_amount"] = minAmount.trim()
-                if (maxAmount.isNotBlank()) payload["maximum_amount"] = maxAmount.trim()
-                onSave(payload)
-            }) { Text(if (isFa) "ذخیره" else "Save") }
+        confirmButton = { btnModifier ->
+            Button(
+                onClick = {
+                    if (code.isBlank() || amount.isBlank()) return@Button
+                    val payload = mutableMapOf<String, Any?>(
+                        "code" to code.trim(),
+                        "discount_type" to type,
+                        "amount" to amount.trim(),
+                        "description" to desc.trim(),
+                    )
+                    if (expiry.isNotBlank()) payload["date_expires"] = expiry.trim()
+                    usageLimit.toIntOrNull()?.let { payload["usage_limit"] = it }
+                    perUserLimit.toIntOrNull()?.let { payload["usage_limit_per_user"] = it }
+                    if (minAmount.isNotBlank()) payload["minimum_amount"] = minAmount.trim()
+                    if (maxAmount.isNotBlank()) payload["maximum_amount"] = maxAmount.trim()
+                    onSave(payload)
+                },
+                modifier = btnModifier,
+            ) { SingleLineLabel(if (isFa) "ذخیره" else "Save") }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(if (isFa) "انصراف" else "Cancel") }
+        dismissButton = { btnModifier ->
+            TextButton(onClick = onDismiss, modifier = btnModifier) {
+                SingleLineLabel(if (isFa) "انصراف" else "Cancel")
+            }
         },
     )
 }

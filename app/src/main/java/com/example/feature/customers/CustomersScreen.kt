@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -97,7 +98,7 @@ fun CustomersScreen(
                 ExtendedFloatingActionButton(
                     onClick = { editingCustomer = null; showEditor = true },
                     icon = { Icon(Icons.Outlined.PersonAdd, contentDescription = null) },
-                    text = { Text(if (isFa) "مشتری جدید" else "New Customer") },
+                    text = { SingleLineLabel(if (isFa) "مشتری جدید" else "New Customer") },
                     modifier = Modifier.testTag("create_customer_fab"),
                 )
             }
@@ -137,6 +138,7 @@ fun CustomersScreen(
                                 text = strings.navCustomers,
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f),
                             )
                             if (state.totalItems > 0) {
                                 Text(
@@ -251,8 +253,11 @@ fun CustomersScreen(
                                     if (state.page < state.totalPages) {
                                         item {
                                             Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                                                OutlinedButton(onClick = { viewModel.loadCustomers(page = state.page + 1) }) {
-                                                    Text(if (isFa) "بارگذاری بیشتر" else "Load More")
+                                                OutlinedButton(
+                                                    onClick = { viewModel.loadCustomers(page = state.page + 1) },
+                                                    modifier = Modifier.heightIn(min = 48.dp),
+                                                ) {
+                                                    SingleLineLabel(if (isFa) "بارگذاری بیشتر" else "Load More")
                                                 }
                                             }
                                         }
@@ -372,8 +377,11 @@ fun CustomersScreen(
                                 if (state.page < state.totalPages) {
                                     item {
                                         Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                                            OutlinedButton(onClick = { viewModel.loadCustomers(page = state.page + 1) }) {
-                                                Text(if (isFa) "بارگذاری بیشتر" else "Load More")
+                                            OutlinedButton(
+                                                onClick = { viewModel.loadCustomers(page = state.page + 1) },
+                                                modifier = Modifier.heightIn(min = 48.dp),
+                                            ) {
+                                                SingleLineLabel(if (isFa) "بارگذاری بیشتر" else "Load More")
                                             }
                                         }
                                     }
@@ -476,6 +484,8 @@ private fun CustomerListCard(
     modifier: Modifier = Modifier,
 ) {
     val isFa = language == AppLanguage.FA
+    val fontScale = LocalDensity.current.fontScale
+    val spentText = CurrencyFormatter.format(customer.totalSpent, currency, toToman, language)
     WooCard(
         onClick = onClick,
         modifier = modifier.then(
@@ -483,43 +493,68 @@ private fun CustomerListCard(
             else Modifier
         ),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(CircleShape)
-                    .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = customer.fullName.take(1).uppercase(),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(customer.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (customer.email.isNotBlank()) {
-                    Text(customer.email, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+            val stackPrice = shouldStackRow(maxWidth, fontScale, 320f)
+            val avatarAndInfo: @Composable (Modifier) -> Unit = { m ->
+                Row(
+                    modifier = m,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = customer.fullName.take(1).uppercase(),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(customer.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (customer.email.isNotBlank()) {
+                            Text(customer.email, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text(
+                            text = if (isFa) "${PersianNumbers.formatDigits(customer.ordersCount.toString(), true)} سفارش"
+                            else "${customer.ordersCount} orders",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
                 }
-                Text(
-                    text = if (isFa) "${PersianNumbers.formatDigits(customer.ordersCount.toString(), true)} سفارش"
-                    else "${customer.ordersCount} orders",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.secondary,
-                )
             }
-            Text(
-                text = CurrencyFormatter.format(customer.totalSpent, currency, toToman, language),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-            )
+            if (stackPrice) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    avatarAndInfo(Modifier.fillMaxWidth())
+                    Text(
+                        text = spentText,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 58.dp),
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    avatarAndInfo(Modifier.weight(1f))
+                    Text(
+                        text = spentText,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
         }
     }
 }
@@ -533,40 +568,76 @@ private fun GuestBuyerCard(
     onClick: () -> Unit,
 ) {
     val isFa = language == AppLanguage.FA
+    val fontScale = LocalDensity.current.fontScale
+    val spentText = CurrencyFormatter.format(summary.totalSpent, currency, toToman, language)
+    val orderNumText = "#${PersianNumbers.formatDigits(summary.latestOrder.number, isFa)}"
     WooCard(onClick = onClick) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(summary.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    text = listOfNotNull(
-                        summary.contact.takeIf { it.isNotBlank() },
-                        if (isFa) "${PersianNumbers.formatDigits(summary.ordersCount.toString(), true)} سفارش" else "${summary.ordersCount} orders",
-                    ).joinToString(" • "),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+            val stackPrice = shouldStackRow(maxWidth, fontScale, 320f)
+            val infoCol: @Composable (Modifier) -> Unit = { m ->
+                Column(modifier = m) {
+                    Text(summary.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = listOfNotNull(
+                            summary.contact.takeIf { it.isNotBlank() },
+                            if (isFa) "${PersianNumbers.formatDigits(summary.ordersCount.toString(), true)} سفارش" else "${summary.ordersCount} orders",
+                        ).joinToString(" • "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = CurrencyFormatter.format(summary.totalSpent, currency, toToman, language),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                    text = "#${PersianNumbers.formatDigits(summary.latestOrder.number, isFa)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            if (stackPrice) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    infoCol(Modifier.fillMaxWidth())
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = orderNumText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            softWrap = false,
+                        )
+                        Text(
+                            text = spentText,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    infoCol(Modifier.weight(1f))
+                    Spacer(Modifier.width(8.dp))
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = spentText,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = orderNumText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            softWrap = false,
+                        )
+                    }
+                }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CustomerDetailContent(
     customer: Customer,
@@ -586,40 +657,57 @@ private fun CustomerDetailContent(
 ) {
     val isFa = language == AppLanguage.FA
     val strings = LocalAppStrings.current
+    val fontScale = LocalDensity.current.fontScale
 
     Text(customer.fullName, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Surface(
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.weight(1f),
-        ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text(if (isFa) "مجموع خرید" else "Total Spent", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(
-                    text = CurrencyFormatter.format(customer.totalSpent, currency, toToman, language),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val stackStats = shouldStackPair(maxWidth, fontScale, 360f)
+        val totalSpentCard: @Composable (Modifier) -> Unit = { m ->
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = m,
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(if (isFa) "مجموع خرید" else "Total Spent", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = CurrencyFormatter.format(customer.totalSpent, currency, toToman, language),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         }
-        Surface(
-            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.weight(1f),
-        ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text(if (isFa) "تعداد سفارش" else "Orders", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(
-                    text = PersianNumbers.formatDigits(customer.ordersCount.toString(), isFa),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.secondary,
-                )
+        val ordersCountCard: @Composable (Modifier) -> Unit = { m ->
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = m,
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(if (isFa) "تعداد سفارش" else "Orders", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = PersianNumbers.formatDigits(customer.ordersCount.toString(), isFa),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
+                }
+            }
+        }
+        if (stackStats) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                totalSpentCard(Modifier.fillMaxWidth())
+                ordersCountCard(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                totalSpentCard(Modifier.weight(1f))
+                ordersCountCard(Modifier.weight(1f))
             }
         }
     }
@@ -631,52 +719,67 @@ private fun CustomerDetailContent(
         Text(localizedBilling, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         if (customer.billing.phone.isNotBlank()) {
-            FilledTonalButton(onClick = onCall) {
+            FilledTonalButton(onClick = onCall, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(Icons.Outlined.Call, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (isFa) "تماس" else "Call")
+                SingleLineLabel(if (isFa) "تماس" else "Call")
             }
         }
         if (customer.email.isNotBlank()) {
-            FilledTonalButton(onClick = onEmail) {
+            FilledTonalButton(onClick = onEmail, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(Icons.Outlined.Email, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (isFa) "ایمیل" else "Email")
+                SingleLineLabel(if (isFa) "ایمیل" else "Email")
             }
         }
     }
 
     if (canEdit) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(onClick = onEdit, modifier = Modifier.weight(1f).height(48.dp)) { Text(strings.edit) }
-            Button(
-                onClick = onDelete,
-                colors = ButtonDefaults.buttonColors(containerColor = CrimsonError),
-                modifier = Modifier.weight(1f).height(48.dp),
-            ) { Text(strings.delete) }
-        }
+        AdaptiveTwoButtonRow(
+            spacing = 10.dp,
+            minEffectivePerButtonDp = 128f,
+            primaryFirstWhenStacked = false,
+            secondary = { m ->
+                OutlinedButton(onClick = onEdit, modifier = m) {
+                    SingleLineLabel(strings.edit)
+                }
+            },
+            primary = { m ->
+                Button(
+                    onClick = onDelete,
+                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonError),
+                    modifier = m,
+                ) { SingleLineLabel(strings.delete) }
+            },
+        )
     }
 
     if (customerOrders.isNotEmpty()) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         SectionHeader(title = if (isFa) "سفارش‌های این مشتری" else "Customer Orders")
         customerOrders.take(8).forEach { ord ->
+            val ordTotal = CurrencyFormatter.format(ord.total, ord.currency.ifBlank { currency }, toToman, language)
             Surface(
                 onClick = { onOpenOrder(ord.id) },
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("#${PersianNumbers.formatDigits(ord.number, isFa)}", fontWeight = FontWeight.Bold)
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                    val stackOrdPrice = shouldStackRow(maxWidth, fontScale, 320f)
+                    val ordHeader: @Composable () -> Unit = {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("#${PersianNumbers.formatDigits(ord.number, isFa)}", fontWeight = FontWeight.Bold, softWrap = false)
                             OrderStatusBadge(
                                 status = ord.status,
                                 isFa = isFa,
@@ -689,12 +792,34 @@ private fun CustomerDetailContent(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Text(
-                        CurrencyFormatter.format(ord.total, ord.currency.ifBlank { currency }, toToman, language),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    if (stackOrdPrice) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            ordHeader()
+                            Text(
+                                ordTotal,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                ordHeader()
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                ordTotal,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -715,23 +840,23 @@ private fun CustomerEditorDialog(
     var city by remember { mutableStateOf(initial?.billing?.city.orEmpty()) }
     var address by remember { mutableStateOf(initial?.billing?.address1.orEmpty()) }
 
-    AlertDialog(
+    ResponsiveFormDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) (if (isFa) "افزودن مشتری جدید" else "New Customer") else (if (isFa) "ویرایش مشتری" else "Edit Customer")) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(firstName, { firstName = it }, label = { Text(if (isFa) "نام" else "First name") }, singleLine = true)
-                OutlinedTextField(lastName, { lastName = it }, label = { Text(if (isFa) "نام خانوادگی" else "Last name") }, singleLine = true)
-                OutlinedTextField(email, { email = it }, label = { Text(if (isFa) "ایمیل *" else "Email *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true)
-                OutlinedTextField(phone, { phone = it }, label = { Text(if (isFa) "تلفن" else "Phone") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true)
-                OutlinedTextField(city, { city = it }, label = { Text(if (isFa) "شهر" else "City") }, singleLine = true)
-                OutlinedTextField(address, { address = it }, label = { Text(if (isFa) "آدرس" else "Address") }, singleLine = true)
-            }
+        title = {
+            Text(
+                if (initial == null) (if (isFa) "افزودن مشتری جدید" else "New Customer") else (if (isFa) "ویرایش مشتری" else "Edit Customer"),
+                style = MaterialTheme.typography.headlineSmall,
+            )
         },
-        confirmButton = {
+        text = {
+            OutlinedTextField(firstName, { firstName = it }, label = { Text(if (isFa) "نام" else "First name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(lastName, { lastName = it }, label = { Text(if (isFa) "نام خانوادگی" else "Last name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(email, { email = it }, label = { Text(if (isFa) "ایمیل *" else "Email *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(phone, { phone = it }, label = { Text(if (isFa) "تلفن" else "Phone") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(city, { city = it }, label = { Text(if (isFa) "شهر" else "City") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(address, { address = it }, label = { Text(if (isFa) "آدرس" else "Address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        },
+        confirmButton = { btnModifier ->
             Button(
                 onClick = {
                     if (email.isBlank()) return@Button
@@ -750,8 +875,13 @@ private fun CustomerEditorDialog(
                     )
                     onSave(payload)
                 },
-            ) { Text(if (isFa) "ذخیره" else "Save") }
+                modifier = btnModifier,
+            ) { SingleLineLabel(if (isFa) "ذخیره" else "Save") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(if (isFa) "انصراف" else "Cancel") } },
+        dismissButton = { btnModifier ->
+            TextButton(onClick = onDismiss, modifier = btnModifier) {
+                SingleLineLabel(if (isFa) "انصراف" else "Cancel")
+            }
+        },
     )
 }

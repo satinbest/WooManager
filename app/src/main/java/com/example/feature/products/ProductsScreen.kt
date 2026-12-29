@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -72,7 +73,7 @@ fun ProductsScreen(
                 ExtendedFloatingActionButton(
                     onClick = onCreateProduct,
                     icon = { Icon(Icons.Outlined.Add, contentDescription = null) },
-                    text = { Text(if (isFa) "محصول جدید" else "New Product") },
+                    text = { SingleLineLabel(if (isFa) "محصول جدید" else "New Product") },
                     modifier = Modifier.testTag("create_product_fab"),
                 )
             }
@@ -102,6 +103,7 @@ fun ProductsScreen(
                             text = strings.navProducts,
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
                         )
                         IconButton(onClick = {
                             val nextDir = if (state.sortDir == "desc") "asc" else "desc"
@@ -135,28 +137,28 @@ fun ProductsScreen(
                             FilterChip(
                                 selected = state.stockFilter.isEmpty() && state.statusFilter == "any",
                                 onClick = { viewModel.updateProductFilters(status = "any", stock = "", categoryId = null) },
-                                label = { Text(strings.all) },
+                                label = { SingleLineLabel(strings.all) },
                             )
                         }
                         item {
                             FilterChip(
                                 selected = state.stockFilter == "instock",
                                 onClick = { viewModel.updateProductFilters(stock = "instock") },
-                                label = { Text(if (isFa) "موجود" else "In Stock") },
+                                label = { SingleLineLabel(if (isFa) "موجود" else "In Stock") },
                             )
                         }
                         item {
                             FilterChip(
                                 selected = state.stockFilter == "outofstock",
                                 onClick = { viewModel.updateProductFilters(stock = "outofstock") },
-                                label = { Text(strings.outOfStock) },
+                                label = { SingleLineLabel(strings.outOfStock) },
                             )
                         }
                         item {
                             FilterChip(
                                 selected = state.statusFilter == "draft",
                                 onClick = { viewModel.updateProductFilters(status = "draft") },
-                                label = { Text(if (isFa) "پیش‌نویس" else "Draft") },
+                                label = { SingleLineLabel(if (isFa) "پیش‌نویس" else "Draft") },
                             )
                         }
                         items(categories.take(10)) { cat ->
@@ -167,7 +169,7 @@ fun ProductsScreen(
                                         categoryId = if (state.categoryFilter == cat.id) null else cat.id
                                     )
                                 },
-                                label = { Text(cat.name) },
+                                label = { SingleLineLabel(cat.name) },
                             )
                         }
                     }
@@ -274,8 +276,11 @@ fun ProductsScreen(
                                             if (state.isLoadingMore) {
                                                 CircularProgressIndicator(modifier = Modifier.size(28.dp))
                                             } else {
-                                                OutlinedButton(onClick = { viewModel.loadProducts(page = state.page + 1) }) {
-                                                    Text(if (isFa) "بارگذاری محصولات بیشتر" else "Load More")
+                                                OutlinedButton(
+                                                    onClick = { viewModel.loadProducts(page = state.page + 1) },
+                                                    modifier = Modifier.heightIn(min = 48.dp),
+                                                ) {
+                                                    SingleLineLabel(if (isFa) "محصولات بیشتر" else "Load More")
                                                 }
                                             }
                                         }
@@ -290,6 +295,7 @@ fun ProductsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProductRowCard(
     product: Product,
@@ -299,109 +305,150 @@ private fun ProductRowCard(
     onClick: () -> Unit,
 ) {
     val isFa = language == AppLanguage.FA
+    val fontScale = LocalDensity.current.fontScale
+    val priceText = CurrencyFormatter.formatRaw(
+        product.price.ifBlank { product.regularPrice },
+        currency,
+        toToman,
+        language,
+    )
+    val soldText = if (product.totalSales > 0) {
+        if (isFa) "${PersianNumbers.formatDigits(product.totalSales.toString(), true)} فروش"
+        else "${product.totalSales} sold"
+    } else null
     WooCard(
         onClick = onClick,
         modifier = Modifier.testTag("product_card_${product.id}"),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (product.primaryImageUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = product.primaryImageUrl,
-                        contentDescription = product.name,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop,
-                    )
-                } else {
-                    Icon(
-                        Icons.Outlined.Inventory2,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = product.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+            val stackPrice = shouldStackRow(maxWidth, fontScale, 330f)
+            val mainRow: @Composable (Modifier) -> Unit = { m ->
                 Row(
+                    modifier = m,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    StockStatusBadge(
-                        stockStatus = product.stockStatus,
-                        isFa = isFa,
-                        quantity = if (product.manageStock) product.stockQuantity else null,
-                    )
-                    if (product.type != "simple") {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(6.dp),
-                        ) {
-                            Text(
-                                text = product.type,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (product.primaryImageUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = product.primaryImageUrl,
+                                contentDescription = product.name,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop,
+                            )
+                        } else {
+                            Icon(
+                                Icons.Outlined.Inventory2,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
-                    if (product.status != "publish") {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(6.dp),
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = product.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
+                            StockStatusBadge(
+                                stockStatus = product.stockStatus,
+                                isFa = isFa,
+                                quantity = if (product.manageStock) product.stockQuantity else null,
+                            )
+                            if (product.type != "simple") {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    shape = RoundedCornerShape(6.dp),
+                                ) {
+                                    SingleLineLabel(
+                                        text = product.type,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            if (product.status != "publish") {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(6.dp),
+                                ) {
+                                    SingleLineLabel(
+                                        text = product.status,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                        }
+                        if (product.sku.isNotBlank()) {
                             Text(
-                                text = product.status,
+                                text = "SKU: ${product.sku}",
                                 style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
-                }
-                if (product.sku.isNotBlank()) {
-                    Text(
-                        text = "SKU: ${product.sku}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = CurrencyFormatter.formatRaw(
-                        product.price.ifBlank { product.regularPrice },
-                        currency,
-                        toToman,
-                        language,
-                    ),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                if (product.totalSales > 0) {
-                    Text(
-                        text = if (isFa) "${PersianNumbers.formatDigits(product.totalSales.toString(), true)} فروش"
-                        else "${product.totalSales} sold",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            if (stackPrice) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    mainRow(Modifier.fillMaxWidth())
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 76.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = priceText,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        if (soldText != null) {
+                            Text(
+                                text = soldText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    mainRow(Modifier.weight(1f))
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = priceText,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        if (soldText != null) {
+                            Text(
+                                text = soldText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -636,13 +683,13 @@ fun ProductEditorScreen(
                         Text(if (isFa) "نوع محصول" else "Product Type", style = MaterialTheme.typography.labelMedium)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(listOf("simple", "variable", "grouped", "external")) { t ->
-                                FilterChip(selected = type == t, onClick = { type = t }, label = { Text(t) })
+                                FilterChip(selected = type == t, onClick = { type = t }, label = { SingleLineLabel(t) })
                             }
                         }
                         Text(if (isFa) "وضعیت انتشار" else "Publish Status", style = MaterialTheme.typography.labelMedium)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(listOf("publish", "draft", "pending", "private")) { st ->
-                                FilterChip(selected = status == st, onClick = { status = st }, label = { Text(st) })
+                                FilterChip(selected = status == st, onClick = { status = st }, label = { SingleLineLabel(st) })
                             }
                         }
                         OutlinedTextField(sku, { sku = it }, label = { Text("SKU") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -652,38 +699,79 @@ fun ProductEditorScreen(
 
             // Pricing
             item {
+                val fontScale = LocalDensity.current.fontScale
                 WooCard {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SectionHeader(title = if (isFa) "قیمت‌گذاری و فروش ویژه" else "Pricing & Sale")
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedTextField(
-                                regularPrice, { regularPrice = it },
-                                label = { Text(if (isFa) "قیمت اصلی" else "Regular Price") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                singleLine = true,
-                                modifier = Modifier.weight(1f),
-                            )
-                            OutlinedTextField(
-                                salePrice, { salePrice = it },
-                                label = { Text(if (isFa) "قیمت ویژه" else "Sale Price") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                singleLine = true,
-                                modifier = Modifier.weight(1f),
-                            )
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            if (shouldStackPair(maxWidth, fontScale, 340f)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    OutlinedTextField(
+                                        regularPrice, { regularPrice = it },
+                                        label = { Text(if (isFa) "قیمت اصلی" else "Regular Price") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    OutlinedTextField(
+                                        salePrice, { salePrice = it },
+                                        label = { Text(if (isFa) "قیمت ویژه" else "Sale Price") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            } else {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    OutlinedTextField(
+                                        regularPrice, { regularPrice = it },
+                                        label = { Text(if (isFa) "قیمت اصلی" else "Regular Price") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    OutlinedTextField(
+                                        salePrice, { salePrice = it },
+                                        label = { Text(if (isFa) "قیمت ویژه" else "Sale Price") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedTextField(
-                                saleFrom, { saleFrom = it },
-                                label = { Text(if (isFa) "شروع (YYYY-MM-DD)" else "Sale From") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f),
-                            )
-                            OutlinedTextField(
-                                saleTo, { saleTo = it },
-                                label = { Text(if (isFa) "پایان (YYYY-MM-DD)" else "Sale To") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f),
-                            )
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            if (shouldStackPair(maxWidth, fontScale, 340f)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    OutlinedTextField(
+                                        saleFrom, { saleFrom = it },
+                                        label = { Text(if (isFa) "شروع (YYYY-MM-DD)" else "Sale From") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    OutlinedTextField(
+                                        saleTo, { saleTo = it },
+                                        label = { Text(if (isFa) "پایان (YYYY-MM-DD)" else "Sale To") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            } else {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    OutlinedTextField(
+                                        saleFrom, { saleFrom = it },
+                                        label = { Text(if (isFa) "شروع (YYYY-MM-DD)" else "Sale From") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    OutlinedTextField(
+                                        saleTo, { saleTo = it },
+                                        label = { Text(if (isFa) "پایان (YYYY-MM-DD)" else "Sale To") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -699,7 +787,11 @@ fun ProductEditorScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(if (isFa) "مدیریت دقیق تعداد موجودی" else "Manage Stock Quantity")
+                            Text(
+                                if (isFa) "مدیریت دقیق تعداد موجودی" else "Manage Stock Quantity",
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(8.dp))
                             Switch(checked = manageStock, onCheckedChange = { manageStock = it })
                         }
                         if (manageStock) {
@@ -714,13 +806,13 @@ fun ProductEditorScreen(
                         Text(if (isFa) "وضعیت موجودی" else "Stock Status", style = MaterialTheme.typography.labelMedium)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(listOf("instock", "outofstock", "onbackorder")) { s ->
-                                FilterChip(selected = stockStatus == s, onClick = { stockStatus = s }, label = { Text(s) })
+                                FilterChip(selected = stockStatus == s, onClick = { stockStatus = s }, label = { SingleLineLabel(s) })
                             }
                         }
                         Text(if (isFa) "پیش‌فروش (Backorders)" else "Backorders", style = MaterialTheme.typography.labelMedium)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(listOf("no", "notify", "yes")) { b ->
-                                FilterChip(selected = backorders == b, onClick = { backorders = b }, label = { Text(b) })
+                                FilterChip(selected = backorders == b, onClick = { backorders = b }, label = { SingleLineLabel(b) })
                             }
                         }
                     }
@@ -789,34 +881,55 @@ fun ProductEditorScreen(
                         if (isUploadingMedia) {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = { showAddImageUrlDialog = true },
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (isFa) "URL/شناسه" else "URL/ID")
+                        val mediaFontScale = LocalDensity.current.fontScale
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val stackMediaButtons = shouldStackButtons(maxWidth, mediaFontScale, buttonCount = 3, minEffectivePerButtonDp = 112f)
+                            val urlBtn: @Composable (Modifier) -> Unit = { m ->
+                                OutlinedButton(
+                                    onClick = { showAddImageUrlDialog = true },
+                                    modifier = m.heightIn(min = 48.dp),
+                                ) {
+                                    Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    SingleLineLabel(if (isFa) "URL/شناسه" else "URL/ID")
+                                }
                             }
-                            OutlinedButton(
-                                enabled = store?.canUploadWpMedia == true && isOnline,
-                                onClick = {
-                                    photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                },
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (isFa) "گالری" else "Gallery")
+                            val galleryBtn: @Composable (Modifier) -> Unit = { m ->
+                                OutlinedButton(
+                                    enabled = store?.canUploadWpMedia == true && isOnline,
+                                    onClick = {
+                                        photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                    },
+                                    modifier = m.heightIn(min = 48.dp),
+                                ) {
+                                    Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    SingleLineLabel(if (isFa) "گالری" else "Gallery")
+                                }
                             }
-                            OutlinedButton(
-                                enabled = store?.canUploadWpMedia == true && isOnline,
-                                onClick = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Icon(Icons.Outlined.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (isFa) "دوربین" else "Camera")
+                            val cameraBtn: @Composable (Modifier) -> Unit = { m ->
+                                OutlinedButton(
+                                    enabled = store?.canUploadWpMedia == true && isOnline,
+                                    onClick = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
+                                    modifier = m.heightIn(min = 48.dp),
+                                ) {
+                                    Icon(Icons.Outlined.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    SingleLineLabel(if (isFa) "دوربین" else "Camera")
+                                }
+                            }
+                            if (stackMediaButtons) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    urlBtn(Modifier.fillMaxWidth())
+                                    galleryBtn(Modifier.fillMaxWidth())
+                                    cameraBtn(Modifier.fillMaxWidth())
+                                }
+                            } else {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    urlBtn(Modifier.weight(1f))
+                                    galleryBtn(Modifier.weight(1f))
+                                    cameraBtn(Modifier.weight(1f))
+                                }
                             }
                         }
                     }
@@ -837,7 +950,7 @@ fun ProductEditorScreen(
                                         onClick = {
                                             selectedCategoryIds = if (selected) selectedCategoryIds - cat.id else selectedCategoryIds + cat.id
                                         },
-                                        label = { Text(cat.name) },
+                                        label = { SingleLineLabel(cat.name) },
                                     )
                                 }
                             }
@@ -904,17 +1017,39 @@ fun ProductEditorScreen(
                         SectionHeader(title = if (isFa) "توضیحات و مشخصات فنی" else "Descriptions & Shipping")
                         OutlinedTextField(shortDesc, { shortDesc = it }, label = { Text(if (isFa) "توضیح کوتاه" else "Short Description") }, minLines = 2, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(desc, { desc = it }, label = { Text(if (isFa) "توضیح کامل" else "Full Description") }, minLines = 3, modifier = Modifier.fillMaxWidth())
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(weight, { weight = it }, label = { Text(if (isFa) "وزن" else "Weight") }, singleLine = true, modifier = Modifier.weight(1f))
-                            OutlinedTextField(length, { length = it }, label = { Text(if (isFa) "طول" else "Length") }, singleLine = true, modifier = Modifier.weight(1f))
-                            OutlinedTextField(width, { width = it }, label = { Text(if (isFa) "عرض" else "Width") }, singleLine = true, modifier = Modifier.weight(1f))
-                            OutlinedTextField(height, { height = it }, label = { Text(if (isFa) "ارتفاع" else "Height") }, singleLine = true, modifier = Modifier.weight(1f))
+                        val dimFontScale = LocalDensity.current.fontScale
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val cols = dimensionFieldColumns(maxWidth, dimFontScale)
+                            when (cols) {
+                                4 -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(weight, { weight = it }, label = { Text(if (isFa) "وزن" else "Weight") }, singleLine = true, modifier = Modifier.weight(1f))
+                                    OutlinedTextField(length, { length = it }, label = { Text(if (isFa) "طول" else "Length") }, singleLine = true, modifier = Modifier.weight(1f))
+                                    OutlinedTextField(width, { width = it }, label = { Text(if (isFa) "عرض" else "Width") }, singleLine = true, modifier = Modifier.weight(1f))
+                                    OutlinedTextField(height, { height = it }, label = { Text(if (isFa) "ارتفاع" else "Height") }, singleLine = true, modifier = Modifier.weight(1f))
+                                }
+                                2 -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedTextField(weight, { weight = it }, label = { Text(if (isFa) "وزن" else "Weight") }, singleLine = true, modifier = Modifier.weight(1f))
+                                        OutlinedTextField(length, { length = it }, label = { Text(if (isFa) "طول" else "Length") }, singleLine = true, modifier = Modifier.weight(1f))
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedTextField(width, { width = it }, label = { Text(if (isFa) "عرض" else "Width") }, singleLine = true, modifier = Modifier.weight(1f))
+                                        OutlinedTextField(height, { height = it }, label = { Text(if (isFa) "ارتفاع" else "Height") }, singleLine = true, modifier = Modifier.weight(1f))
+                                    }
+                                }
+                                else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(weight, { weight = it }, label = { Text(if (isFa) "وزن" else "Weight") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                    OutlinedTextField(length, { length = it }, label = { Text(if (isFa) "طول" else "Length") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                    OutlinedTextField(width, { width = it }, label = { Text(if (isFa) "عرض" else "Width") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                    OutlinedTextField(height, { height = it }, label = { Text(if (isFa) "ارتفاع" else "Height") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                }
+                            }
                         }
                         if (type == "external") {
                             OutlinedTextField(externalUrl, { externalUrl = it }, label = { Text(if (isFa) "لینک خارجی" else "External URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                             OutlinedTextField(buttonText, { buttonText = it }, label = { Text(if (isFa) "متن دکمه" else "Button Text") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        AdaptiveChipFlowRow(horizontalSpacing = 12.dp, verticalSpacing = 4.dp) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(checked = virtual, onCheckedChange = { virtual = it })
                                 Text(if (isFa) "مجازی" else "Virtual", style = MaterialTheme.typography.bodySmall)
@@ -977,7 +1112,7 @@ fun ProductEditorScreen(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
+                        .heightIn(min = 52.dp)
                         .testTag("save_product_button"),
                 ) {
                     if (isSaving) {
@@ -985,7 +1120,7 @@ fun ProductEditorScreen(
                     } else {
                         Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(strings.save)
+                        SingleLineLabel(strings.save)
                     }
                 }
             }
@@ -1009,26 +1144,29 @@ fun ProductEditorScreen(
     if (showAddImageUrlDialog) {
         var inputUrl by remember { mutableStateOf("") }
         var inputId by remember { mutableStateOf("") }
-        AlertDialog(
+        ResponsiveFormDialog(
             onDismissRequest = { showAddImageUrlDialog = false },
-            title = { Text(if (isFa) "افزودن تصویر" else "Add Image") },
+            title = { Text(if (isFa) "افزودن تصویر" else "Add Image", style = MaterialTheme.typography.headlineSmall) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(inputUrl, { inputUrl = it }, label = { Text("Image URL (https://...)") }, singleLine = true)
-                    OutlinedTextField(inputId, { inputId = it }, label = { Text(if (isFa) "یا شناسه رسانه وردپرس (Media ID)" else "Or WP Media ID") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+                OutlinedTextField(inputUrl, { inputUrl = it }, label = { Text("Image URL (https://...)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(inputId, { inputId = it }, label = { Text(if (isFa) "یا شناسه رسانه وردپرس (Media ID)" else "Or WP Media ID") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+            },
+            confirmButton = { btnModifier ->
+                Button(
+                    onClick = {
+                        val mid = inputId.toLongOrNull() ?: 0L
+                        if (mid > 0L || inputUrl.isNotBlank()) {
+                            images = images + ProductImage(id = mid, src = inputUrl.trim())
+                        }
+                        showAddImageUrlDialog = false
+                    },
+                    modifier = btnModifier,
+                ) { SingleLineLabel(strings.save) }
+            },
+            dismissButton = { btnModifier ->
+                TextButton(onClick = { showAddImageUrlDialog = false }, modifier = btnModifier) {
+                    SingleLineLabel(strings.cancel)
                 }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val mid = inputId.toLongOrNull() ?: 0L
-                    if (mid > 0L || inputUrl.isNotBlank()) {
-                        images = images + ProductImage(id = mid, src = inputUrl.trim())
-                    }
-                    showAddImageUrlDialog = false
-                }) { Text(strings.save) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddImageUrlDialog = false }) { Text(strings.cancel) }
             },
         )
     }
@@ -1037,37 +1175,40 @@ fun ProductEditorScreen(
         var varSku by remember { mutableStateOf("") }
         var varPrice by remember { mutableStateOf("") }
         var varQty by remember { mutableStateOf("") }
-        AlertDialog(
+        ResponsiveFormDialog(
             onDismissRequest = { showAddVariationDialog = false },
-            title = { Text(if (isFa) "افزودن متغیر جدید" else "New Variation") },
+            title = { Text(if (isFa) "افزودن متغیر جدید" else "New Variation", style = MaterialTheme.typography.headlineSmall) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(varSku, { varSku = it }, label = { Text("SKU") }, singleLine = true)
-                    OutlinedTextField(varPrice, { varPrice = it }, label = { Text(if (isFa) "قیمت عادی" else "Regular Price") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                    OutlinedTextField(varQty, { varQty = it }, label = { Text(if (isFa) "موجودی" else "Stock Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+                OutlinedTextField(varSku, { varSku = it }, label = { Text("SKU") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(varPrice, { varPrice = it }, label = { Text(if (isFa) "قیمت عادی" else "Regular Price") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(varQty, { varQty = it }, label = { Text(if (isFa) "موجودی" else "Stock Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+            },
+            confirmButton = { btnModifier ->
+                Button(
+                    onClick = {
+                        scope.launch {
+                            val payload = mutableMapOf<String, Any?>(
+                                "sku" to varSku.trim(),
+                                "regular_price" to varPrice.trim(),
+                            )
+                            varQty.toIntOrNull()?.let {
+                                payload["manage_stock"] = true
+                                payload["stock_quantity"] = it
+                            }
+                            when (val res = viewModel.container.repository.saveVariation(store!!, productId, null, payload)) {
+                                is AppResult.Success -> variations = variations + res.data
+                                is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
+                            }
+                            showAddVariationDialog = false
+                        }
+                    },
+                    modifier = btnModifier,
+                ) { SingleLineLabel(strings.save) }
+            },
+            dismissButton = { btnModifier ->
+                TextButton(onClick = { showAddVariationDialog = false }, modifier = btnModifier) {
+                    SingleLineLabel(strings.cancel)
                 }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    scope.launch {
-                        val payload = mutableMapOf<String, Any?>(
-                            "sku" to varSku.trim(),
-                            "regular_price" to varPrice.trim(),
-                        )
-                        varQty.toIntOrNull()?.let {
-                            payload["manage_stock"] = true
-                            payload["stock_quantity"] = it
-                        }
-                        when (val res = viewModel.container.repository.saveVariation(store!!, productId, null, payload)) {
-                            is AppResult.Success -> variations = variations + res.data
-                            is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
-                        }
-                        showAddVariationDialog = false
-                    }
-                }) { Text(strings.save) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddVariationDialog = false }) { Text(strings.cancel) }
             },
         )
     }

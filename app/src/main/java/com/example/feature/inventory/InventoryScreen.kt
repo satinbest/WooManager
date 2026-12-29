@@ -23,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -106,44 +107,73 @@ fun InventoryScreen(
         },
         bottomBar = {
             if (pendingBatchChanges.isNotEmpty() && isOnline) {
+                val barFontScale = LocalDensity.current.fontScale
+                val batchLabel = if (isFa) {
+                    "${PersianNumbers.formatDigits(pendingBatchChanges.size.toString(), true)} تغییر گروهی آماده ارسال"
+                } else {
+                    "${pendingBatchChanges.size} batch changes ready"
+                }
+                val applyBatch: () -> Unit = {
+                    val active = store
+                    if (active != null) {
+                        scope.launch {
+                            val updates = pendingBatchChanges.map { (id, qty) ->
+                                mapOf(
+                                    "id" to id,
+                                    "manage_stock" to true,
+                                    "stock_quantity" to qty,
+                                    "stock_status" to if (qty > 0) "instock" else "outofstock",
+                                )
+                            }
+                            when (val res = viewModel.container.repository.batchUpdateStock(active, updates)) {
+                                is AppResult.Success -> {
+                                    viewModel.emitMessage(
+                                        if (isFa) "${res.data} محصول با موفقیت به‌روزرسانی شد." else "${res.data} products updated."
+                                    )
+                                    pendingBatchChanges.clear()
+                                    viewModel.loadProducts(page = 1, refresh = true)
+                                }
+                                is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
+                            }
+                        }
+                    }
+                }
                 Surface(tonalElevation = 3.dp, shadowElevation = 4.dp) {
-                    Row(
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
                             .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = if (isFa) "${PersianNumbers.formatDigits(pendingBatchChanges.size.toString(), true)} تغییر گروهی آماده ارسال"
-                            else "${pendingBatchChanges.size} batch changes ready",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        Button(onClick = {
-                            val active = store ?: return@Button
-                            scope.launch {
-                                val updates = pendingBatchChanges.map { (id, qty) ->
-                                    mapOf(
-                                        "id" to id,
-                                        "manage_stock" to true,
-                                        "stock_quantity" to qty,
-                                        "stock_status" to if (qty > 0) "instock" else "outofstock",
-                                    )
-                                }
-                                when (val res = viewModel.container.repository.batchUpdateStock(active, updates)) {
-                                    is AppResult.Success -> {
-                                        viewModel.emitMessage(
-                                            if (isFa) "${res.data} محصول با موفقیت به‌روزرسانی شد." else "${res.data} products updated."
-                                        )
-                                        pendingBatchChanges.clear()
-                                        viewModel.loadProducts(page = 1, refresh = true)
-                                    }
-                                    is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
+                        if (shouldStackRow(maxWidth, barFontScale, 320f)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(text = batchLabel, style = MaterialTheme.typography.titleSmall)
+                                Button(
+                                    onClick = applyBatch,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                ) {
+                                    SingleLineLabel(if (isFa) "ثبت گروهی" else "Apply Batch")
                                 }
                             }
-                        }) {
-                            Text(if (isFa) "ثبت گروهی" else "Apply Batch")
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = batchLabel,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Button(
+                                    onClick = applyBatch,
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) {
+                                    SingleLineLabel(if (isFa) "ثبت گروهی" else "Apply Batch")
+                                }
+                            }
                         }
                     }
                 }
@@ -182,10 +212,10 @@ fun InventoryScreen(
             )
             Spacer(Modifier.height(10.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { FilterChip(selected = filterMode == "all", onClick = { filterMode = "all" }, label = { Text(strings.all) }) }
-                item { FilterChip(selected = filterMode == "instock", onClick = { filterMode = "instock" }, label = { Text(if (isFa) "موجود" else "In Stock") }) }
-                item { FilterChip(selected = filterMode == "low", onClick = { filterMode = "low" }, label = { Text(strings.lowStock) }) }
-                item { FilterChip(selected = filterMode == "out", onClick = { filterMode = "out" }, label = { Text(strings.outOfStock) }) }
+                item { FilterChip(selected = filterMode == "all", onClick = { filterMode = "all" }, label = { SingleLineLabel(strings.all) }) }
+                item { FilterChip(selected = filterMode == "instock", onClick = { filterMode = "instock" }, label = { SingleLineLabel(if (isFa) "موجود" else "In Stock") }) }
+                item { FilterChip(selected = filterMode == "low", onClick = { filterMode = "low" }, label = { SingleLineLabel(strings.lowStock) }) }
+                item { FilterChip(selected = filterMode == "out", onClick = { filterMode = "out" }, label = { SingleLineLabel(strings.outOfStock) }) }
             }
             Spacer(Modifier.height(10.dp))
 
@@ -201,34 +231,53 @@ fun InventoryScreen(
                 ) {
                     items(filteredProducts, key = { it.id }) { p ->
                         val displayedQty = pendingBatchChanges[p.id] ?: (p.stockQuantity ?: 0)
+                        val itemFontScale = LocalDensity.current.fontScale
                         WooCard {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(p.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                                    Text("SKU: ${p.sku.ifBlank { "-" }}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    StockStatusBadge(p.stockStatus, isFa, displayedQty)
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(
-                                        onClick = { pendingBatchChanges[p.id] = (displayedQty - 1).coerceAtLeast(0) },
-                                        enabled = isOnline && store?.canWrite != false,
-                                    ) {
-                                        Icon(Icons.Outlined.RemoveCircleOutline, contentDescription = null)
+                            BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                                val stackStepper = shouldStackRow(maxWidth, itemFontScale, 320f)
+                                val infoCol: @Composable (Modifier) -> Unit = { m ->
+                                    Column(modifier = m, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(p.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 2)
+                                        Text("SKU: ${p.sku.ifBlank { "-" }}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        StockStatusBadge(p.stockStatus, isFa, displayedQty)
                                     }
-                                    Text(
-                                        text = PersianNumbers.formatDigits(displayedQty.toString(), isFa),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    IconButton(
-                                        onClick = { pendingBatchChanges[p.id] = displayedQty + 1 },
-                                        enabled = isOnline && store?.canWrite != false,
+                                }
+                                val stepperRow: @Composable () -> Unit = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = { pendingBatchChanges[p.id] = (displayedQty - 1).coerceAtLeast(0) },
+                                            enabled = isOnline && store?.canWrite != false,
+                                        ) {
+                                            Icon(Icons.Outlined.RemoveCircleOutline, contentDescription = null)
+                                        }
+                                        Text(
+                                            text = PersianNumbers.formatDigits(displayedQty.toString(), isFa),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        IconButton(
+                                            onClick = { pendingBatchChanges[p.id] = displayedQty + 1 },
+                                            enabled = isOnline && store?.canWrite != false,
+                                        ) {
+                                            Icon(Icons.Outlined.AddCircleOutline, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                        }
+                                    }
+                                }
+                                if (stackStepper) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        infoCol(Modifier.fillMaxWidth())
+                                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                                            stepperRow()
+                                        }
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
                                     ) {
-                                        Icon(Icons.Outlined.AddCircleOutline, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                        infoCol(Modifier.weight(1f))
+                                        stepperRow()
                                     }
                                 }
                             }
@@ -268,14 +317,19 @@ private fun BarcodeScannerDialog(
         onDispose { executor.shutdown() }
     }
 
-    AlertDialog(
+    ResponsiveFormDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (isFa) "اسکن بارکد محصول (SKU)" else "Scan Product Barcode") },
+        title = {
+            Text(
+                if (isFa) "اسکن بارکد محصول (SKU)" else "Scan Product Barcode",
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        },
         text = {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(260.dp)
+                    .height(240.dp)
                     .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp)),
             ) {
                 AndroidView(
@@ -321,8 +375,10 @@ private fun BarcodeScannerDialog(
                 )
             }
         },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(if (isFa) "بستن" else "Close") }
+        confirmButton = { btnModifier ->
+            TextButton(onClick = onDismiss, modifier = btnModifier) {
+                SingleLineLabel(if (isFa) "بستن" else "Close")
+            }
         },
     )
 }

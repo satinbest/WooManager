@@ -23,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -33,7 +35,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.core.designsystem.ResponsiveFormDialog
+import com.example.core.designsystem.SingleLineLabel
 import com.example.core.designsystem.WooCard
+import com.example.core.designsystem.shouldStackRow
 import com.example.core.localization.AppLanguage
 import com.example.core.localization.LocalAppStrings
 import com.example.ui.WooAppViewModel
@@ -79,7 +84,7 @@ fun StoreConnectScreen(
         ) {
             if (onCancel != null) {
                 TextButton(onClick = onCancel) {
-                    Text(strings.cancel)
+                    SingleLineLabel(strings.cancel)
                 }
             } else {
                 Spacer(Modifier.width(8.dp))
@@ -92,7 +97,7 @@ fun StoreConnectScreen(
             ) {
                 Icon(Icons.Outlined.Language, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (isFa) "English" else "فارسی")
+                SingleLineLabel(if (isFa) "English" else "فارسی")
             }
         }
 
@@ -193,20 +198,36 @@ fun StoreConnectScreen(
                         .testTag("consumer_secret_input"),
                 )
 
-                TextButton(
-                    onClick = { showOptionalWp = !showOptionalWp },
-                    modifier = Modifier.align(Alignment.Start),
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showOptionalWp = !showOptionalWp },
                 ) {
-                    Icon(
-                        if (showOptionalWp) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        if (isFa) "آپلود مستقیم تصویر (اختیاری - WordPress App Password)"
-                        else "Optional: Direct Media Upload (WP App Password)"
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            if (showOptionalWp) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = if (isFa) "آپلود مستقیم تصویر (اختیاری - WordPress App Password)"
+                            else "Optional: Direct Media Upload (WP App Password)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
 
                 AnimatedVisibility(visible = showOptionalWp) {
@@ -263,6 +284,7 @@ fun StoreConnectScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                     fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f),
                                 )
                             }
                             if (errHint.isNotBlank()) {
@@ -293,7 +315,7 @@ fun StoreConnectScreen(
                     enabled = !authState.isConnecting,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
+                        .heightIn(min = 52.dp)
                         .testTag("connect_store_button"),
                 ) {
                     if (authState.isConnecting) {
@@ -303,11 +325,11 @@ fun StoreConnectScreen(
                             color = MaterialTheme.colorScheme.onPrimary,
                         )
                         Spacer(Modifier.width(10.dp))
-                        Text(if (isFa) "در حال بررسی اتصال..." else "Verifying connection...")
+                        SingleLineLabel(if (isFa) "در حال بررسی..." else "Verifying...")
                     } else {
                         Icon(Icons.Outlined.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(strings.connectAndTest)
+                        SingleLineLabel(strings.connectAndTest)
                     }
                 }
             }
@@ -316,71 +338,93 @@ fun StoreConnectScreen(
         Spacer(Modifier.height(14.dp))
 
         // Security badge + Guide button
-        Row(
+        val fontScale = LocalDensity.current.fontScale
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 560.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(
-                    Icons.Outlined.Shield,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(
-                    text = if (isFa) "رمزنگاری سخت‌افزاری Android Keystore" else "Android Keystore Encrypted",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            val stackFooter = shouldStackRow(maxWidth, fontScale, 340f)
+            val securityRow: @Composable (Modifier) -> Unit = { mod ->
+                Row(
+                    modifier = mod,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        Icons.Outlined.Shield,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = if (isFa) "رمزنگاری سخت‌افزاری Android Keystore" else "Android Keystore Encrypted",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
-            TextButton(
-                onClick = { showGuideDialog = true },
-                modifier = Modifier.testTag("api_guide_button"),
-            ) {
-                Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(if (isFa) "راهنمای کلید API" else "API Key Guide")
+            val guideButton: @Composable (Modifier) -> Unit = { mod ->
+                TextButton(
+                    onClick = { showGuideDialog = true },
+                    modifier = mod.testTag("api_guide_button"),
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    SingleLineLabel(if (isFa) "راهنمای کلید API" else "API Key Guide")
+                }
+            }
+            if (stackFooter) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    securityRow(Modifier)
+                    guideButton(Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    securityRow(Modifier.weight(1f))
+                    guideButton(Modifier)
+                }
             }
         }
     }
 
     if (showGuideDialog) {
-        AlertDialog(
+        ResponsiveFormDialog(
             onDismissRequest = { showGuideDialog = false },
-            title = { Text(strings.apiGuideTitle) },
+            title = { Text(strings.apiGuideTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val steps = if (isFa) {
-                        listOf(
-                            "۱. وارد پیشخوان وردپرس شوید و به مسیر ووکامرس ← پیکربندی ← پیشرفته ← REST API بروید.",
-                            "۲. روی دکمه «افزودن کلید» کلیک کنید.",
-                            "۳. یک توضیح دلخواه بنویسید و دسترسی را روی «خواندن/نوشتن (Read/Write)» قرار دهید.",
-                            "۴. روی «تولید کلید API» کلیک کنید و Consumer Key و Consumer Secret را کپی نمایید.",
-                            "۵. مطمئن شوید سایت دارای HTTPS معتبر است و پیوندهای یکتا روی حالت «ساده (Plain)» نیستند.",
-                        )
-                    } else {
-                        listOf(
-                            "1. Open WordPress Admin → WooCommerce → Settings → Advanced → REST API.",
-                            "2. Click 'Add key'.",
-                            "3. Enter a description and choose 'Read/Write' permissions.",
-                            "4. Click 'Generate API key' and copy Consumer Key and Consumer Secret.",
-                            "5. Ensure your store uses valid HTTPS and Permalinks are not set to Plain.",
-                        )
-                    }
-                    steps.forEach { step ->
-                        Text(step, style = MaterialTheme.typography.bodySmall)
-                    }
+                val steps = if (isFa) {
+                    listOf(
+                        "۱. وارد پیشخوان وردپرس شوید و به مسیر ووکامرس ← پیکربندی ← پیشرفته ← REST API بروید.",
+                        "۲. روی دکمه «افزودن کلید» کلیک کنید.",
+                        "۳. یک توضیح دلخواه بنویسید و دسترسی را روی «خواندن/نوشتن (Read/Write)» قرار دهید.",
+                        "۴. روی «تولید کلید API» کلیک کنید و Consumer Key و Consumer Secret را کپی نمایید.",
+                        "۵. مطمئن شوید سایت دارای HTTPS معتبر است و پیوندهای یکتا روی حالت «ساده (Plain)» نیستند.",
+                    )
+                } else {
+                    listOf(
+                        "1. Open WordPress Admin → WooCommerce → Settings → Advanced → REST API.",
+                        "2. Click 'Add key'.",
+                        "3. Enter a description and choose 'Read/Write' permissions.",
+                        "4. Click 'Generate API key' and copy Consumer Key and Consumer Secret.",
+                        "5. Ensure your store uses valid HTTPS and Permalinks are not set to Plain.",
+                    )
+                }
+                steps.forEach { step ->
+                    Text(step, style = MaterialTheme.typography.bodySmall)
                 }
             },
-            confirmButton = {
-                TextButton(onClick = { showGuideDialog = false }) {
-                    Text(if (isFa) "متوجه شدم" else "Got it")
+            confirmButton = { mod ->
+                Button(onClick = { showGuideDialog = false }, modifier = mod) {
+                    SingleLineLabel(if (isFa) "متوجه شدم" else "Got it")
                 }
             },
         )
@@ -439,6 +483,7 @@ fun BiometricLockScreen(
             text = if (isFa) "قفل امنیتی WooManager" else "WooManager Locked",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(8.dp))
         Text(
@@ -470,12 +515,14 @@ fun BiometricLockScreen(
         Button(
             onClick = onUnlockClick,
             modifier = Modifier
-                .height(48.dp)
+                .fillMaxWidth()
+                .widthIn(max = 280.dp)
+                .heightIn(min = 48.dp)
                 .testTag("unlock_biometric_button"),
         ) {
             Icon(Icons.Outlined.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text(if (isFa) "باز کردن قفل" else "Unlock")
+            SingleLineLabel(if (isFa) "باز کردن قفل" else "Unlock")
         }
     }
 }

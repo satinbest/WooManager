@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -89,9 +90,9 @@ fun MoreMenuScreen(
                                 Text(active.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Text(active.baseUrl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Spacer(Modifier.height(4.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            AdaptiveChipFlowRow(horizontalSpacing = 6.dp, verticalSpacing = 4.dp) {
                                 Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(6.dp)) {
-                                    Text(
+                                    SingleLineLabel(
                                         text = if (active.permission == ApiPermission.READ_WRITE) "Read/Write" else "Read Only",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -99,7 +100,7 @@ fun MoreMenuScreen(
                                     )
                                 }
                                 Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(6.dp)) {
-                                    Text(
+                                    SingleLineLabel(
                                         text = active.currencyCode,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -250,27 +251,52 @@ fun CategoriesScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
     if (showAdd && store != null) {
         var name by remember { mutableStateOf("") }
         var desc by remember { mutableStateOf("") }
-        AlertDialog(
+        ResponsiveFormDialog(
             onDismissRequest = { showAdd = false },
-            title = { Text(if (isFa) "دسته‌بندی جدید" else "New Category") },
+            title = {
+                Text(
+                    if (isFa) "دسته‌بندی جدید" else "New Category",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(name, { name = it }, label = { Text(if (isFa) "نام دسته‌بندی" else "Name") }, singleLine = true)
-                    OutlinedTextField(desc, { desc = it }, label = { Text(if (isFa) "توضیحات" else "Description") })
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text(if (isFa) "نام دسته‌بندی" else "Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = desc,
+                        onValueChange = { desc = it },
+                        label = { Text(if (isFa) "توضیحات" else "Description") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             },
-            confirmButton = {
-                Button(onClick = {
-                    if (name.isBlank()) return@Button
-                    scope.launch {
-                        when (val res = viewModel.container.repository.createCategory(store!!, name.trim(), desc.trim())) {
-                            is AppResult.Success -> { showAdd = false; viewModel.loadCategories() }
-                            is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
+            confirmButton = { btnMod ->
+                Button(
+                    onClick = {
+                        if (name.isBlank()) return@Button
+                        scope.launch {
+                            when (val res = viewModel.container.repository.createCategory(store!!, name.trim(), desc.trim())) {
+                                is AppResult.Success -> { showAdd = false; viewModel.loadCategories() }
+                                is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
+                            }
                         }
-                    }
-                }) { Text(strings.save) }
+                    },
+                    modifier = btnMod,
+                ) { SingleLineLabel(strings.save) }
             },
-            dismissButton = { TextButton(onClick = { showAdd = false }) { Text(strings.cancel) } },
+            dismissButton = { btnMod ->
+                TextButton(
+                    onClick = { showAdd = false },
+                    modifier = btnMod,
+                ) { SingleLineLabel(strings.cancel) }
+            },
         )
     }
 }
@@ -303,9 +329,17 @@ fun ReviewsScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
                 modifier = Modifier.fillMaxSize().widthIn(max = 780.dp),
             ) {
                 Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(listOf("any" to strings.all, "approved" to (if (isFa) "تأییدشده" else "Approved"), "hold" to (if (isFa) "در انتظار" else "Hold"))) { (key, label) ->
-                            FilterChip(selected = state.statusFilter == key, onClick = { viewModel.loadReviews(key) }, label = { Text(label) })
+                    AdaptiveChipFlowRow {
+                        listOf(
+                            "any" to strings.all,
+                            "approved" to (if (isFa) "تأییدشده" else "Approved"),
+                            "hold" to (if (isFa) "در انتظار" else "Hold"),
+                        ).forEach { (key, label) ->
+                            FilterChip(
+                                selected = state.statusFilter == key,
+                                onClick = { viewModel.loadReviews(key) },
+                                label = { SingleLineLabel(label) },
+                            )
                         }
                     }
                     if (state.lastUpdatedAt > 0L) {
@@ -345,50 +379,69 @@ fun ReviewsScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
                             items(state.items, key = { it.id }) { rev ->
                                 WooCard {
                                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text(rev.reviewer, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                            Text("★ ${PersianNumbers.formatDigits(rev.rating.toString(), isFa)}", color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.Bold)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                rev.reviewer,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            SingleLineLabel("★ ${PersianNumbers.formatDigits(rev.rating.toString(), isFa)}", color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.Bold)
                                         }
                                         Text(rev.productName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                         Text(rev.review, style = MaterialTheme.typography.bodySmall)
                                         if (isOnline && store?.canWrite != false) {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            AdaptiveChipFlowRow {
                                                 if (rev.status != "approved") {
-                                                    FilledTonalButton(onClick = {
-                                                        scope.launch {
-                                                            when (val res = viewModel.container.repository.updateReviewStatus(store!!, rev.id, "approved")) {
-                                                                is AppResult.Success -> {
-                                                                    viewModel.emitMessage(if (isFa) "دیدگاه تأیید شد." else "Review approved.")
-                                                                    viewModel.loadReviews(state.statusFilter, force = true)
+                                                    FilledTonalButton(
+                                                        onClick = {
+                                                            scope.launch {
+                                                                when (val res = viewModel.container.repository.updateReviewStatus(store!!, rev.id, "approved")) {
+                                                                    is AppResult.Success -> {
+                                                                        viewModel.emitMessage(if (isFa) "دیدگاه تأیید شد." else "Review approved.")
+                                                                        viewModel.loadReviews(state.statusFilter, force = true)
+                                                                    }
+                                                                    is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
                                                                 }
-                                                                is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
                                                             }
-                                                        }
-                                                    }) { Text(if (isFa) "تأیید" else "Approve") }
+                                                        },
+                                                        modifier = Modifier.heightIn(min = 48.dp),
+                                                    ) { SingleLineLabel(if (isFa) "تأیید" else "Approve") }
                                                 } else {
-                                                    OutlinedButton(onClick = {
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            scope.launch {
+                                                                when (val res = viewModel.container.repository.updateReviewStatus(store!!, rev.id, "hold")) {
+                                                                    is AppResult.Success -> {
+                                                                        viewModel.emitMessage(if (isFa) "دیدگاه در صف بررسی قرار گرفت." else "Review moved to hold.")
+                                                                        viewModel.loadReviews(state.statusFilter, force = true)
+                                                                    }
+                                                                    is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
+                                                                }
+                                                            }
+                                                        },
+                                                        modifier = Modifier.heightIn(min = 48.dp),
+                                                    ) { SingleLineLabel(if (isFa) "لغو تأیید" else "Hold") }
+                                                }
+                                                TextButton(
+                                                    onClick = {
                                                         scope.launch {
-                                                            when (val res = viewModel.container.repository.updateReviewStatus(store!!, rev.id, "hold")) {
+                                                            when (val res = viewModel.container.repository.deleteReview(store!!, rev.id)) {
                                                                 is AppResult.Success -> {
-                                                                    viewModel.emitMessage(if (isFa) "دیدگاه در صف بررسی قرار گرفت." else "Review moved to hold.")
+                                                                    viewModel.emitMessage(if (isFa) "دیدگاه حذف شد." else "Review deleted.")
                                                                     viewModel.loadReviews(state.statusFilter, force = true)
                                                                 }
                                                                 is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
                                                             }
                                                         }
-                                                    }) { Text(if (isFa) "لغو تأیید" else "Hold") }
-                                                }
-                                                TextButton(onClick = {
-                                                    scope.launch {
-                                                        when (val res = viewModel.container.repository.deleteReview(store!!, rev.id)) {
-                                                            is AppResult.Success -> {
-                                                                viewModel.emitMessage(if (isFa) "دیدگاه حذف شد." else "Review deleted.")
-                                                                viewModel.loadReviews(state.statusFilter, force = true)
-                                                            }
-                                                            is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
-                                                        }
-                                                    }
-                                                }) { Text(strings.delete, color = CrimsonError) }
+                                                    },
+                                                    modifier = Modifier.heightIn(min = 48.dp),
+                                                ) { SingleLineLabel(strings.delete, color = CrimsonError) }
                                             }
                                         }
                                     }
@@ -430,7 +483,7 @@ fun ManageStoresScreen(
             ExtendedFloatingActionButton(
                 onClick = { viewModel.beginEditStore(null); onAddStore() },
                 icon = { Icon(Icons.Outlined.Add, contentDescription = null) },
-                text = { Text(if (isFa) "اتصال فروشگاه جدید" else "Add Store") },
+                text = { SingleLineLabel(if (isFa) "فروشگاه جدید" else "Add Store") },
             )
         },
     ) { padding ->
@@ -461,22 +514,31 @@ fun ManageStoresScreen(
                                 }
                             }
                             if (isActive) {
+                                Spacer(Modifier.width(8.dp))
                                 Surface(color = StatusCompleted.copy(alpha = 0.16f), shape = RoundedCornerShape(8.dp)) {
-                                    Text(if (isFa) "فعال" else "Active", color = StatusCompleted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                                    SingleLineLabel(if (isFa) "فعال" else "Active", color = StatusCompleted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                                 }
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AdaptiveChipFlowRow(horizontalSpacing = 4.dp, verticalSpacing = 4.dp) {
                             TextButton(
                                 onClick = { onOpenHealth(st.id) },
-                                modifier = Modifier.testTag("store_health_button_${st.id}"),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("store_health_button_${st.id}"),
                             ) {
                                 Icon(Icons.Outlined.NetworkCheck, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text(if (isFa) "سلامت اتصال" else "Health")
+                                SingleLineLabel(if (isFa) "سلامت اتصال" else "Health")
                             }
-                            TextButton(onClick = { viewModel.beginEditStore(st); onEditStore() }) { Text(strings.edit) }
-                            TextButton(onClick = { storeToDelete = st.id }) { Text(strings.delete, color = CrimsonError) }
+                            TextButton(
+                                onClick = { viewModel.beginEditStore(st); onEditStore() },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { SingleLineLabel(strings.edit) }
+                            TextButton(
+                                onClick = { storeToDelete = st.id },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { SingleLineLabel(strings.delete, color = CrimsonError) }
                         }
                     }
                 }
@@ -485,12 +547,12 @@ fun ManageStoresScreen(
                 Spacer(Modifier.height(10.dp))
                 OutlinedButton(
                     onClick = { showLogoutConfirm = true },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonError),
                 ) {
                     Icon(Icons.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(if (isFa) "خروج کامل و پاک‌سازی اطلاعات اتصال" else "Sign Out & Clear All Credentials")
+                    SingleLineLabel(if (isFa) "خروج و پاک‌سازی اطلاعات" else "Sign Out & Clear Data")
                 }
             }
         }
@@ -563,18 +625,18 @@ fun SettingsScreen(
                 WooCard {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SectionHeader(if (isFa) "زبان، تقویم و ظاهر" else "Language, Calendar & Theme")
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(selected = settings.language == AppLanguage.FA, onClick = { viewModel.setLanguage(AppLanguage.FA) }, label = { Text("فارسی (RTL)") })
-                            FilterChip(selected = settings.language == AppLanguage.EN, onClick = { viewModel.setLanguage(AppLanguage.EN) }, label = { Text("English (LTR)") })
+                        AdaptiveChipFlowRow {
+                            FilterChip(selected = settings.language == AppLanguage.FA, onClick = { viewModel.setLanguage(AppLanguage.FA) }, label = { SingleLineLabel("فارسی (RTL)") })
+                            FilterChip(selected = settings.language == AppLanguage.EN, onClick = { viewModel.setLanguage(AppLanguage.EN) }, label = { SingleLineLabel("English (LTR)") })
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(selected = settings.calendarType == CalendarType.JALALI, onClick = { viewModel.setCalendarType(CalendarType.JALALI) }, label = { Text(if (isFa) "تقویم شمسی" else "Jalali") })
-                            FilterChip(selected = settings.calendarType == CalendarType.GREGORIAN, onClick = { viewModel.setCalendarType(CalendarType.GREGORIAN) }, label = { Text(if (isFa) "تقویم میلادی" else "Gregorian") })
+                        AdaptiveChipFlowRow {
+                            FilterChip(selected = settings.calendarType == CalendarType.JALALI, onClick = { viewModel.setCalendarType(CalendarType.JALALI) }, label = { SingleLineLabel(if (isFa) "تقویم شمسی" else "Jalali") })
+                            FilterChip(selected = settings.calendarType == CalendarType.GREGORIAN, onClick = { viewModel.setCalendarType(CalendarType.GREGORIAN) }, label = { SingleLineLabel(if (isFa) "تقویم میلادی" else "Gregorian") })
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(selected = settings.themeMode == ThemeMode.SYSTEM, onClick = { viewModel.setThemeMode(ThemeMode.SYSTEM) }, label = { Text(if (isFa) "سیستم" else "System") })
-                            FilterChip(selected = settings.themeMode == ThemeMode.LIGHT, onClick = { viewModel.setThemeMode(ThemeMode.LIGHT) }, label = { Text(if (isFa) "روشن" else "Light") })
-                            FilterChip(selected = settings.themeMode == ThemeMode.DARK, onClick = { viewModel.setThemeMode(ThemeMode.DARK) }, label = { Text(if (isFa) "تاریک" else "Dark") })
+                        AdaptiveChipFlowRow {
+                            FilterChip(selected = settings.themeMode == ThemeMode.SYSTEM, onClick = { viewModel.setThemeMode(ThemeMode.SYSTEM) }, label = { SingleLineLabel(if (isFa) "سیستم" else "System") })
+                            FilterChip(selected = settings.themeMode == ThemeMode.LIGHT, onClick = { viewModel.setThemeMode(ThemeMode.LIGHT) }, label = { SingleLineLabel(if (isFa) "روشن" else "Light") })
+                            FilterChip(selected = settings.themeMode == ThemeMode.DARK, onClick = { viewModel.setThemeMode(ThemeMode.DARK) }, label = { SingleLineLabel(if (isFa) "تاریک" else "Dark") })
                         }
                     }
                 }
@@ -708,8 +770,8 @@ fun SettingsScreen(
                         }
                         AnimatedVisibility(visible = settings.notificationsEnabled) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(listOf(15, 30, 60, 120)) { mins ->
+                                AdaptiveChipFlowRow {
+                                    listOf(15, 30, 60, 120).forEach { mins ->
                                         val label = if (mins >= 60 && mins % 60 == 0) {
                                             if (isFa) "${PersianNumbers.formatDigits((mins / 60).toString(), true)} ساعت" else "${mins / 60}h"
                                         } else {
@@ -726,7 +788,7 @@ fun SettingsScreen(
                                                     else "Check interval set to ${mins} min."
                                                 )
                                             },
-                                            label = { Text(label) },
+                                            label = { SingleLineLabel(label) },
                                         )
                                     }
                                 }
@@ -736,37 +798,73 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                 )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    OutlinedTextField(
-                                        value = customIntervalText,
-                                        onValueChange = { raw ->
-                                            customIntervalText = raw.filter { it.isDigit() }.take(5)
-                                            intervalError = null
-                                        },
-                                        label = { Text(if (isFa) "مدت" else "Value") },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        singleLine = true,
-                                        isError = intervalError != null,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("custom_interval_input"),
-                                    )
-                                    FilterChip(
-                                        selected = !unitIsHours,
-                                        onClick = { unitIsHours = false; intervalError = null },
-                                        label = { Text(if (isFa) "دقیقه" else "Min") },
-                                        modifier = Modifier.testTag("interval_unit_minutes"),
-                                    )
-                                    FilterChip(
-                                        selected = unitIsHours,
-                                        onClick = { unitIsHours = true; intervalError = null },
-                                        label = { Text(if (isFa) "ساعت" else "Hour") },
-                                        modifier = Modifier.testTag("interval_unit_hours"),
-                                    )
+                                val fontScale = LocalDensity.current.fontScale
+                                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                    if (shouldStackRow(maxWidth, fontScale, 300f)) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedTextField(
+                                                value = customIntervalText,
+                                                onValueChange = { raw ->
+                                                    customIntervalText = raw.filter { it.isDigit() }.take(5)
+                                                    intervalError = null
+                                                },
+                                                label = { Text(if (isFa) "مدت" else "Value") },
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                singleLine = true,
+                                                isError = intervalError != null,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("custom_interval_input"),
+                                            )
+                                            AdaptiveChipFlowRow {
+                                                FilterChip(
+                                                    selected = !unitIsHours,
+                                                    onClick = { unitIsHours = false; intervalError = null },
+                                                    label = { SingleLineLabel(if (isFa) "دقیقه" else "Min") },
+                                                    modifier = Modifier.testTag("interval_unit_minutes"),
+                                                )
+                                                FilterChip(
+                                                    selected = unitIsHours,
+                                                    onClick = { unitIsHours = true; intervalError = null },
+                                                    label = { SingleLineLabel(if (isFa) "ساعت" else "Hour") },
+                                                    modifier = Modifier.testTag("interval_unit_hours"),
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            OutlinedTextField(
+                                                value = customIntervalText,
+                                                onValueChange = { raw ->
+                                                    customIntervalText = raw.filter { it.isDigit() }.take(5)
+                                                    intervalError = null
+                                                },
+                                                label = { Text(if (isFa) "مدت" else "Value") },
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                singleLine = true,
+                                                isError = intervalError != null,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("custom_interval_input"),
+                                            )
+                                            FilterChip(
+                                                selected = !unitIsHours,
+                                                onClick = { unitIsHours = false; intervalError = null },
+                                                label = { SingleLineLabel(if (isFa) "دقیقه" else "Min") },
+                                                modifier = Modifier.testTag("interval_unit_minutes"),
+                                            )
+                                            FilterChip(
+                                                selected = unitIsHours,
+                                                onClick = { unitIsHours = true; intervalError = null },
+                                                label = { SingleLineLabel(if (isFa) "ساعت" else "Hour") },
+                                                modifier = Modifier.testTag("interval_unit_hours"),
+                                            )
+                                        }
+                                    }
                                 }
                                 if (intervalError != null) {
                                     Text(
@@ -775,64 +873,61 @@ fun SettingsScreen(
                                         color = MaterialTheme.colorScheme.error,
                                     )
                                 }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Button(
-                                        onClick = {
-                                            val num = customIntervalText.toIntOrNull()
-                                            val totalMinutes = if (num == null) 0 else if (unitIsHours) num * 60 else num
-                                            when {
-                                                num == null || num <= 0 -> {
-                                                    intervalError = if (isFa) "لطفاً یک عدد معتبر وارد کنید." else "Enter a valid number."
+                                AdaptiveTwoButtonRow(
+                                    minEffectivePerButtonDp = 148f,
+                                    primaryFirstWhenStacked = true,
+                                    primary = { btnMod ->
+                                        Button(
+                                            onClick = {
+                                                val num = customIntervalText.toIntOrNull()
+                                                val totalMinutes = if (num == null) 0 else if (unitIsHours) num * 60 else num
+                                                when {
+                                                    num == null || num <= 0 -> {
+                                                        intervalError = if (isFa) "لطفاً یک عدد معتبر وارد کنید." else "Enter a valid number."
+                                                    }
+                                                    totalMinutes < StoreNotificationHelper.MIN_INTERVAL_MINUTES -> {
+                                                        intervalError = if (isFa) "محدودیت سیستم اندروید: حداقل بازه بررسی ۱۵ دقیقه است."
+                                                        else "Android WorkManager minimum interval is 15 minutes."
+                                                    }
+                                                    totalMinutes > StoreNotificationHelper.MAX_INTERVAL_MINUTES -> {
+                                                        intervalError = if (isFa) "حداکثر بازه مجاز ۷ روز (۱۰٬۰۸۰ دقیقه) است."
+                                                        else "Maximum interval is 7 days (10,080 minutes)."
+                                                    }
+                                                    else -> {
+                                                        intervalError = null
+                                                        viewModel.setNotificationSettings(true, totalMinutes)
+                                                        StoreNotificationHelper.schedulePeriodicCheck(context, true, totalMinutes)
+                                                        viewModel.emitMessage(
+                                                            if (isFa) "زمان‌بندی دستی روی هر ${PersianNumbers.formatDigits(totalMinutes.toString(), true)} دقیقه ذخیره شد."
+                                                            else "Custom interval saved: every $totalMinutes min."
+                                                        )
+                                                    }
                                                 }
-                                                totalMinutes < StoreNotificationHelper.MIN_INTERVAL_MINUTES -> {
-                                                    intervalError = if (isFa) "محدودیت سیستم اندروید: حداقل بازه بررسی ۱۵ دقیقه است."
-                                                    else "Android WorkManager minimum interval is 15 minutes."
-                                                }
-                                                totalMinutes > StoreNotificationHelper.MAX_INTERVAL_MINUTES -> {
-                                                    intervalError = if (isFa) "حداکثر بازه مجاز ۷ روز (۱۰٬۰۸۰ دقیقه) است."
-                                                    else "Maximum interval is 7 days (10,080 minutes)."
-                                                }
-                                                else -> {
-                                                    intervalError = null
-                                                    viewModel.setNotificationSettings(true, totalMinutes)
-                                                    StoreNotificationHelper.schedulePeriodicCheck(context, true, totalMinutes)
-                                                    viewModel.emitMessage(
-                                                        if (isFa) "زمان‌بندی دستی روی هر ${PersianNumbers.formatDigits(totalMinutes.toString(), true)} دقیقه ذخیره شد."
-                                                        else "Custom interval saved: every $totalMinutes min."
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag("apply_custom_interval_button"),
-                                    ) {
-                                        Icon(Icons.Outlined.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(if (isFa) "ذخیره زمان" else "Apply")
-                                    }
-                                    FilledTonalButton(
-                                        onClick = {
-                                            StoreNotificationHelper.runImmediateCheck(context)
-                                            viewModel.emitMessage(
-                                                if (isFa) "بررسی فوری سفارش‌ها و موجودی آغاز شد."
-                                                else "Immediate check queued."
-                                            )
-                                        },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag("check_notifications_now_button"),
-                                    ) {
-                                        Icon(Icons.Outlined.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(if (isFa) "بررسی الان" else "Check Now")
-                                    }
-                                }
+                                            },
+                                            modifier = btnMod.testTag("apply_custom_interval_button"),
+                                        ) {
+                                            Icon(Icons.Outlined.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            SingleLineLabel(if (isFa) "ذخیره زمان" else "Apply")
+                                        }
+                                    },
+                                    secondary = { btnMod ->
+                                        FilledTonalButton(
+                                            onClick = {
+                                                StoreNotificationHelper.runImmediateCheck(context)
+                                                viewModel.emitMessage(
+                                                    if (isFa) "بررسی فوری سفارش‌ها و موجودی آغاز شد."
+                                                    else "Immediate check queued."
+                                                )
+                                            },
+                                            modifier = btnMod.testTag("check_notifications_now_button"),
+                                        ) {
+                                            Icon(Icons.Outlined.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            SingleLineLabel(if (isFa) "بررسی الان" else "Check Now")
+                                        }
+                                    },
+                                )
                             }
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -841,39 +936,31 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                         )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            item {
-                                FilterChip(
-                                    selected = settings.notifyOrders,
-                                    onClick = { viewModel.setNotificationCategoryEnabled("orders", !settings.notifyOrders) },
-                                    label = { Text(if (isFa) "سفارش‌ها" else "Orders") },
-                                    modifier = Modifier.testTag("settings_notify_orders_chip"),
-                                )
-                            }
-                            item {
-                                FilterChip(
-                                    selected = settings.notifyInventory,
-                                    onClick = { viewModel.setNotificationCategoryEnabled("inventory", !settings.notifyInventory) },
-                                    label = { Text(if (isFa) "موجودی" else "Inventory") },
-                                    modifier = Modifier.testTag("settings_notify_inventory_chip"),
-                                )
-                            }
-                            item {
-                                FilterChip(
-                                    selected = settings.notifyReviews,
-                                    onClick = { viewModel.setNotificationCategoryEnabled("reviews", !settings.notifyReviews) },
-                                    label = { Text(if (isFa) "دیدگاه‌ها" else "Reviews") },
-                                    modifier = Modifier.testTag("settings_notify_reviews_chip"),
-                                )
-                            }
-                            item {
-                                FilterChip(
-                                    selected = settings.notifyConnectionErrors,
-                                    onClick = { viewModel.setNotificationCategoryEnabled("connection", !settings.notifyConnectionErrors) },
-                                    label = { Text(if (isFa) "خطای اتصال" else "Connection") },
-                                    modifier = Modifier.testTag("settings_notify_connection_chip"),
-                                )
-                            }
+                        AdaptiveChipFlowRow {
+                            FilterChip(
+                                selected = settings.notifyOrders,
+                                onClick = { viewModel.setNotificationCategoryEnabled("orders", !settings.notifyOrders) },
+                                label = { SingleLineLabel(if (isFa) "سفارش‌ها" else "Orders") },
+                                modifier = Modifier.testTag("settings_notify_orders_chip"),
+                            )
+                            FilterChip(
+                                selected = settings.notifyInventory,
+                                onClick = { viewModel.setNotificationCategoryEnabled("inventory", !settings.notifyInventory) },
+                                label = { SingleLineLabel(if (isFa) "موجودی" else "Inventory") },
+                                modifier = Modifier.testTag("settings_notify_inventory_chip"),
+                            )
+                            FilterChip(
+                                selected = settings.notifyReviews,
+                                onClick = { viewModel.setNotificationCategoryEnabled("reviews", !settings.notifyReviews) },
+                                label = { SingleLineLabel(if (isFa) "دیدگاه‌ها" else "Reviews") },
+                                modifier = Modifier.testTag("settings_notify_reviews_chip"),
+                            )
+                            FilterChip(
+                                selected = settings.notifyConnectionErrors,
+                                onClick = { viewModel.setNotificationCategoryEnabled("connection", !settings.notifyConnectionErrors) },
+                                label = { SingleLineLabel(if (isFa) "خطای اتصال" else "Connection") },
+                                modifier = Modifier.testTag("settings_notify_connection_chip"),
+                            )
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Text(
@@ -888,13 +975,13 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         val retentionOptions = listOf(
-                            0 to (if (isFa) "نگهداری تمام اعلان‌ها" else "Keep all notifications"),
-                            7 to (if (isFa) "نگهداری به مدت ۷ روز" else "Keep for 7 days"),
-                            30 to (if (isFa) "نگهداری به مدت ۳۰ روز" else "Keep for 30 days"),
-                            90 to (if (isFa) "نگهداری به مدت ۹۰ روز" else "Keep for 90 days"),
+                            0 to (if (isFa) "همه اعلان‌ها" else "Keep all"),
+                            7 to (if (isFa) "۷ روز" else "7 days"),
+                            30 to (if (isFa) "۳۰ روز" else "30 days"),
+                            90 to (if (isFa) "۹۰ روز" else "90 days"),
                         )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(retentionOptions) { (days, label) ->
+                        AdaptiveChipFlowRow {
+                            retentionOptions.forEach { (days, label) ->
                                 FilterChip(
                                     selected = settings.notificationRetentionDays == days,
                                     onClick = {
@@ -904,7 +991,7 @@ fun SettingsScreen(
                                             else "Retention updated: $label"
                                         )
                                     },
-                                    label = { Text(label) },
+                                    label = { SingleLineLabel(label) },
                                     modifier = Modifier.testTag("settings_retention_${days}_chip"),
                                 )
                             }
@@ -1012,11 +1099,11 @@ fun SettingsScreen(
             item {
                 OutlinedButton(
                     onClick = { viewModel.clearActiveStoreCache() },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
                     Icon(Icons.Outlined.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(if (isFa) "پاک‌سازی حافظه موقت (Cache) فروشگاه فعال" else "Clear Active Store Cache")
+                    SingleLineLabel(if (isFa) "پاک‌سازی کش فروشگاه" else "Clear Store Cache")
                 }
             }
         }
@@ -1101,8 +1188,11 @@ fun AboutAndSystemScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
 
 @Composable
 private fun InfoPair(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value.ifBlank { "-" }, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-    }
+    AdaptiveKeyValueRow(
+        label = label,
+        value = value.ifBlank { "-" },
+        labelStyle = MaterialTheme.typography.bodySmall,
+        valueStyle = MaterialTheme.typography.bodySmall,
+        valueFontWeight = FontWeight.SemiBold,
+    )
 }
