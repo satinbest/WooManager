@@ -81,20 +81,26 @@ val WooShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp),
 )
 
+val LocalWooIsDarkTheme = androidx.compose.runtime.compositionLocalOf { false }
+
 @Composable
 fun WooManagerTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
     val colorScheme = if (darkTheme) WooDarkColorScheme else WooLightColorScheme
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = WooTypography,
-        shapes = WooShapes,
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalWooIsDarkTheme provides darkTheme,
     ) {
-        androidx.compose.material3.ProvideTextStyle(
-            value = androidx.compose.ui.text.TextStyle(fontFamily = VazirmatnFontFamily),
-            content = content,
-        )
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = WooTypography,
+            shapes = WooShapes,
+        ) {
+            androidx.compose.material3.ProvideTextStyle(
+                value = androidx.compose.ui.text.TextStyle(fontFamily = VazirmatnFontFamily),
+                content = content,
+            )
+        }
     }
 }

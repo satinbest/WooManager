@@ -1,21 +1,25 @@
 package com.example.core.designsystem
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,6 +36,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -58,9 +66,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -480,22 +490,42 @@ fun SkeletonBox(
     modifier: Modifier = Modifier,
     heightDp: Int = 84,
 ) {
-    val transition = rememberInfiniteTransition(label = "skeleton")
-    val alpha by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.8f,
+    val reducedMotion = rememberReducedMotion()
+    val baseColor = MaterialTheme.colorScheme.surfaceVariant
+    if (reducedMotion) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(heightDp.dp)
+                .clip(RoundedCornerShape(WooRadius.card))
+                .background(baseColor.copy(alpha = 0.65f)),
+        )
+        return
+    }
+    val transition = rememberInfiniteTransition(label = "skeleton_shimmer")
+    val shift by transition.animateFloat(
+        initialValue = -0.5f,
+        targetValue = 1.5f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 850, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
+            animation = tween(durationMillis = 1250, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
         ),
-        label = "skeleton_alpha",
+        label = "skeleton_shift",
     )
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(heightDp.dp)
-            .clip(MaterialTheme.shapes.medium)
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = alpha)),
+            .clip(RoundedCornerShape(WooRadius.card))
+            .background(
+                brush = Brush.linearGradient(
+                    colorStops = arrayOf(
+                        (shift - 0.35f).coerceIn(0f, 1f) to baseColor.copy(alpha = 0.42f),
+                        shift.coerceIn(0f, 1f) to baseColor.copy(alpha = 0.90f),
+                        (shift + 0.35f).coerceIn(0f, 1f) to baseColor.copy(alpha = 0.42f),
+                    ),
+                ),
+            ),
     )
 }
 
@@ -663,37 +693,126 @@ fun WooAreaLineChart(
     points: List<ChartPoint>,
     lineColor: Color = MaterialTheme.colorScheme.primary,
     modifier: Modifier = Modifier,
+    valueFormatter: ((Float) -> String)? = null,
+    interactive: Boolean = true,
 ) {
     if (points.isEmpty()) return
+    val reducedMotion = rememberReducedMotion()
     val maxValue = (points.maxOfOrNull { it.value } ?: 1f).coerceAtLeast(1f)
-    val progress = remember(points) { Animatable(0f) }
-    LaunchedEffect(points) {
-        progress.snapTo(0f)
-        progress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 920, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
-        )
+    val peakIndex = remember(points) { DashboardVisualMath.computePeakIndex(points.map { it.value }) }
+    val progress = remember(points) { Animatable(if (reducedMotion) 1f else 0f) }
+    var selectedIndex by remember(points) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(points, reducedMotion) {
+        if (reducedMotion) {
+            progress.snapTo(1f)
+        } else {
+            progress.snapTo(0f)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 900, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
+            )
+        }
     }
     val anim = progress.value
+    val activeIdx = selectedIndex?.coerceIn(0, points.lastIndex)
+    val surfaceBg = MaterialTheme.colorScheme.surface
 
     Column(modifier = modifier.fillMaxWidth()) {
+        if (interactive && valueFormatter != null) {
+            AnimatedContent(
+                targetState = activeIdx,
+                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
+                label = "chart_tooltip",
+            ) { idx ->
+                val displayIdx = idx ?: peakIndex
+                val point = displayIdx?.let { points.getOrNull(it) }
+                if (point != null) {
+                    Surface(
+                        color = lineColor.copy(alpha = if (idx != null) 0.14f else 0.08f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .padding(bottom = 6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(lineColor),
+                            )
+                            Text(
+                                text = point.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = valueFormatter(point.value),
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f) }
+        val gestureModifier = if (interactive && points.size > 1) {
+            Modifier
+                .pointerInput(points) {
+                    detectTapGestures { offset ->
+                        val next = DashboardVisualMath.computeNearestChartIndex(
+                            offset.x, size.width.toFloat(), points.size,
+                        )
+                        selectedIndex = if (selectedIndex == next) null else next
+                    }
+                }
+                .pointerInput(points) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            selectedIndex = DashboardVisualMath.computeNearestChartIndex(
+                                offset.x, size.width.toFloat(), points.size,
+                            )
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            selectedIndex = DashboardVisualMath.computeNearestChartIndex(
+                                change.position.x, size.width.toFloat(), points.size,
+                            )
+                        },
+                    )
+                }
+        } else {
+            Modifier
+        }
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(155.dp)
-                .padding(horizontal = 4.dp, vertical = 8.dp),
+                .height(164.dp)
+                .padding(horizontal = 4.dp, vertical = 8.dp)
+                .then(gestureModifier),
         ) {
             val w = size.width
             val h = size.height
-            val gridColor = lineColor.copy(alpha = 0.12f)
+            val gridColor = lineColor.copy(alpha = 0.13f)
             for (i in 0..3) {
                 val y = h * i / 3f
-                drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1.dp.toPx())
+                drawLine(
+                    color = gridColor,
+                    start = Offset(0f, y),
+                    end = Offset(w, y),
+                    strokeWidth = 1.dp.toPx(),
+                    pathEffect = if (i == 3) null else dashEffect,
+                )
             }
             val stepX = if (points.size > 1) w / (points.size - 1) else w / 2f
             val coords = points.mapIndexed { index, pt ->
                 val x = if (points.size > 1) index * stepX else w / 2f
-                val targetY = h - ((pt.value / maxValue) * h * 0.9f) - h * 0.05f
+                val targetY = h - ((pt.value / maxValue) * h * 0.86f) - h * 0.06f
                 val y = h - (h - targetY) * anim
                 Offset(x, y)
             }
@@ -724,12 +843,30 @@ fun WooAreaLineChart(
                 drawPath(
                     path = linePath,
                     color = lineColor,
-                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
+                    style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round),
                 )
             }
-            coords.forEach { offset ->
-                drawCircle(color = lineColor, radius = 4.dp.toPx() * anim, center = offset)
-                drawCircle(color = Color.White, radius = 2.dp.toPx() * anim, center = offset)
+            // Active vertical guide line when scrubbed
+            if (activeIdx != null && activeIdx in coords.indices) {
+                val activeCoord = coords[activeIdx]
+                drawLine(
+                    color = lineColor.copy(alpha = 0.55f),
+                    start = Offset(activeCoord.x, 0f),
+                    end = Offset(activeCoord.x, h),
+                    strokeWidth = 1.4.dp.toPx(),
+                    pathEffect = dashEffect,
+                )
+            }
+            coords.forEachIndexed { idx, offset ->
+                val isHighlighted = idx == activeIdx || (activeIdx == null && idx == peakIndex)
+                if (isHighlighted) {
+                    drawCircle(color = lineColor.copy(alpha = 0.24f * anim), radius = 10.dp.toPx() * anim, center = offset)
+                    drawCircle(color = lineColor, radius = 5.dp.toPx() * anim, center = offset)
+                    drawCircle(color = surfaceBg, radius = 2.3.dp.toPx() * anim, center = offset)
+                } else {
+                    drawCircle(color = lineColor, radius = 3.2.dp.toPx() * anim, center = offset)
+                    drawCircle(color = surfaceBg, radius = 1.5.dp.toPx() * anim, center = offset)
+                }
             }
         }
         val fontScale = LocalDensity.current.fontScale
@@ -751,7 +888,8 @@ fun WooAreaLineChart(
                         SingleLineLabel(
                             text = pt.label,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (idx == activeIdx) FontWeight.Bold else FontWeight.Medium,
+                            color = if (idx == activeIdx) lineColor else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -833,46 +971,74 @@ data class DonutSegment(val label: String, val value: Float, val color: Color)
 fun WooDonutChart(
     segments: List<DonutSegment>,
     modifier: Modifier = Modifier,
+    centerSubtitle: String? = null,
+    numberFormatter: (Int) -> String = { it.toString() },
+    interactive: Boolean = true,
 ) {
-    val activeSegments = segments.filter { it.value > 0f }
-    val total = activeSegments.sumOf { it.value.toDouble() }.toFloat().coerceAtLeast(1f)
-    val progress = remember(activeSegments) { Animatable(0f) }
-    LaunchedEffect(activeSegments) {
-        progress.snapTo(0f)
-        progress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 900, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
-        )
+    val activeSegments = remember(segments) { segments.filter { it.value > 0f } }
+    val total = remember(activeSegments) {
+        activeSegments.sumOf { it.value.toDouble() }.toFloat().coerceAtLeast(1f)
+    }
+    val reducedMotion = rememberReducedMotion()
+    val progress = remember(activeSegments) { Animatable(if (reducedMotion) 1f else 0f) }
+    var selectedIdx by remember(activeSegments) { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(activeSegments, reducedMotion) {
+        if (reducedMotion) {
+            progress.snapTo(1f)
+        } else {
+            progress.snapTo(0f)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 880, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
+            )
+        }
     }
     val anim = progress.value
+    val selectedSeg = selectedIdx?.let { activeSegments.getOrNull(it) }
 
     val fontScale = LocalDensity.current.fontScale
     val legend: @Composable (Modifier) -> Unit = { legendMod ->
         Column(
             modifier = legendMod,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            activeSegments.forEach { seg ->
-                val pct = ((seg.value / total) * 100f).toInt()
+            activeSegments.forEachIndexed { idx, seg ->
+                val pct = DashboardVisualMath.formatPercent(seg.value, total)
+                val isSelected = selectedIdx == idx
+                val rowBg = if (isSelected) seg.color.copy(alpha = 0.14f) else Color.Transparent
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = if (interactive) 48.dp else 0.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(rowBg)
+                        .then(
+                            if (interactive) {
+                                Modifier.clickable {
+                                    selectedIdx = if (selectedIdx == idx) null else idx
+                                }
+                            } else Modifier
+                        )
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(9.dp)
+                                .size(if (isSelected) 11.dp else 9.dp)
                                 .clip(CircleShape)
                                 .background(seg.color),
                         )
                         Text(
                             text = seg.label,
                             style = MaterialTheme.typography.bodySmall,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
@@ -880,9 +1046,10 @@ fun WooDonutChart(
                     }
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "${seg.value.toInt()} ($pct%)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = "${numberFormatter(seg.value.toInt())} (${numberFormatter(pct)}%)",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) seg.color else MaterialTheme.colorScheme.onSurfaceVariant,
                         softWrap = false,
                     )
                 }
@@ -890,24 +1057,87 @@ fun WooDonutChart(
         }
     }
     val chart: @Composable () -> Unit = {
-        Canvas(modifier = Modifier.size(120.dp)) {
-            val stroke = 20.dp.toPx()
-            val inset = stroke / 2f
-            val arcSize = Size(size.width - stroke, size.height - stroke)
-            var startAngle = -90f
-            activeSegments.forEach { seg ->
-                val fullSweep = (seg.value / total) * 360f
-                val animatedSweep = (fullSweep - 2f).coerceAtLeast(1f) * anim
-                drawArc(
-                    color = seg.color,
-                    startAngle = startAngle,
-                    sweepAngle = animatedSweep,
-                    useCenter = false,
-                    topLeft = Offset(inset, inset),
-                    size = arcSize,
-                    style = Stroke(width = stroke, cap = StrokeCap.Butt),
-                )
-                startAngle += fullSweep
+        Box(
+            modifier = Modifier.size(134.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .size(134.dp)
+                    .then(
+                        if (interactive && activeSegments.isNotEmpty()) {
+                            Modifier.pointerInput(activeSegments) {
+                                detectTapGestures { offset ->
+                                    val cx = size.width / 2f
+                                    val cy = size.height / 2f
+                                    val dx = offset.x - cx
+                                    val dy = offset.y - cy
+                                    val angleDeg = (Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat() + 450f) % 360f
+                                    var cursor = 0f
+                                    var hit: Int? = null
+                                    activeSegments.forEachIndexed { idx, seg ->
+                                        val sweep = (seg.value / total) * 360f
+                                        if (angleDeg in cursor..(cursor + sweep)) {
+                                            hit = idx
+                                        }
+                                        cursor += sweep
+                                    }
+                                    selectedIdx = if (selectedIdx == hit) null else hit
+                                }
+                            }
+                        } else Modifier
+                    ),
+            ) {
+                val baseStroke = 18.dp.toPx()
+                var startAngle = -90f
+                activeSegments.forEachIndexed { idx, seg ->
+                    val isSelected = selectedIdx == idx
+                    val dimmed = selectedIdx != null && !isSelected
+                    val stroke = if (isSelected) baseStroke + 5.dp.toPx() else baseStroke
+                    val inset = (baseStroke + 5.dp.toPx()) / 2f
+                    val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+                    val fullSweep = (seg.value / total) * 360f
+                    val animatedSweep = (fullSweep - 2.2f).coerceAtLeast(1f) * anim
+                    drawArc(
+                        color = if (dimmed) seg.color.copy(alpha = 0.28f) else seg.color,
+                        startAngle = startAngle,
+                        sweepAngle = animatedSweep,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = arcSize,
+                        style = Stroke(width = stroke, cap = StrokeCap.Butt),
+                    )
+                    startAngle += fullSweep
+                }
+            }
+            AnimatedContent(
+                targetState = selectedSeg,
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                label = "donut_center",
+            ) { active ->
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                ) {
+                    val displayCount = active?.value?.toInt() ?: activeSegments.sumOf { it.value.toInt() }
+                    Text(
+                        text = numberFormatter(displayCount),
+                        style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        color = active?.color ?: MaterialTheme.colorScheme.onSurface,
+                    )
+                    val sub = active?.label ?: centerSubtitle
+                    if (!sub.isNullOrBlank()) {
+                        Text(
+                            text = sub,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
             }
         }
     }
