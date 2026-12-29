@@ -252,8 +252,8 @@ internal fun DashboardContent(
                         DashboardLoadingSkeleton()
                     }
                 } else if (state.error != null) {
+                    val err = state.error
                     item(key = "error") {
-                        val err = state.error!!
                         ErrorStateView(
                             title = if (isFa) "خطا در دریافت داده‌های داشبورد" else "Failed to load dashboard",
                             message = err.message(settings.language),
@@ -353,39 +353,44 @@ internal fun DashboardContent(
                         }
                     }
 
-                    // Today / Yesterday / Week / Month KPI cards
+                    // Today / Yesterday / Week / Month — single refined metric surface
                     item(key = "time_kpis") {
-                        val todayTitle = if (isFa) "فروش امروز" else "Today"
-                        val yesterdayTitle = if (isFa) "فروش دیروز" else "Yesterday"
-                        val weekTitle = if (isFa) "فروش هفته جاری" else "This Week"
-                        val monthTitle = if (isFa) "فروش ماه جاری" else "This Month"
-                        val mod = Modifier.dashboardEnter(2, reducedMotion)
-                        if (isExpanded) {
-                            Row(modifier = mod, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                DashboardKpiCard(todayTitle, money(metrics.todaySales), Icons.Outlined.Today, palette.positive, Modifier.weight(1f))
-                                DashboardKpiCard(yesterdayTitle, money(metrics.yesterdaySales), Icons.Outlined.History, PlumPrimaryLight, Modifier.weight(1f))
-                                DashboardKpiCard(weekTitle, money(metrics.weekSales), Icons.Outlined.DateRange, StatusProcessing, Modifier.weight(1f))
-                                DashboardKpiCard(monthTitle, money(metrics.monthSales), Icons.Outlined.CalendarMonth, palette.warning, Modifier.weight(1f))
-                            }
-                        } else if (stackMoneyKpis) {
-                            Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                DashboardKpiCard(todayTitle, money(metrics.todaySales), Icons.Outlined.Today, palette.positive, Modifier.fillMaxWidth())
-                                DashboardKpiCard(yesterdayTitle, money(metrics.yesterdaySales), Icons.Outlined.History, PlumPrimaryLight, Modifier.fillMaxWidth())
-                                DashboardKpiCard(weekTitle, money(metrics.weekSales), Icons.Outlined.DateRange, StatusProcessing, Modifier.fillMaxWidth())
-                                DashboardKpiCard(monthTitle, money(metrics.monthSales), Icons.Outlined.CalendarMonth, palette.warning, Modifier.fillMaxWidth())
-                            }
-                        } else {
-                            Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    DashboardKpiCard(todayTitle, money(metrics.todaySales), Icons.Outlined.Today, palette.positive, Modifier.weight(1f))
-                                    DashboardKpiCard(yesterdayTitle, money(metrics.yesterdaySales), Icons.Outlined.History, PlumPrimaryLight, Modifier.weight(1f))
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    DashboardKpiCard(weekTitle, money(metrics.weekSales), Icons.Outlined.DateRange, StatusProcessing, Modifier.weight(1f))
-                                    DashboardKpiCard(monthTitle, money(metrics.monthSales), Icons.Outlined.CalendarMonth, palette.warning, Modifier.weight(1f))
-                                }
-                            }
-                        }
+                        val timeCells = listOf(
+                            MetricCellData(
+                                label = if (isFa) "امروز" else "Today",
+                                value = money(metrics.todaySales),
+                                icon = Icons.Outlined.Today,
+                                accentColor = palette.positive,
+                                isMoney = true,
+                            ),
+                            MetricCellData(
+                                label = if (isFa) "دیروز" else "Yesterday",
+                                value = money(metrics.yesterdaySales),
+                                icon = Icons.Outlined.History,
+                                accentColor = MaterialTheme.colorScheme.primary,
+                                isMoney = true,
+                            ),
+                            MetricCellData(
+                                label = if (isFa) "هفته جاری" else "This Week",
+                                value = money(metrics.weekSales),
+                                icon = Icons.Outlined.DateRange,
+                                accentColor = StatusProcessing,
+                                isMoney = true,
+                            ),
+                            MetricCellData(
+                                label = if (isFa) "ماه جاری" else "This Month",
+                                value = money(metrics.monthSales),
+                                icon = Icons.Outlined.CalendarMonth,
+                                accentColor = palette.warning,
+                                isMoney = true,
+                            ),
+                        )
+                        RefinedMetricGroupCard(
+                            cells = timeCells,
+                            forceStack = stackMoneyKpis,
+                            singleRow = isExpanded,
+                            modifier = Modifier.dashboardEnter(2, reducedMotion),
+                        )
                     }
 
                     // Interactive Sales/Orders Trend & Order Status Donut
@@ -501,35 +506,44 @@ internal fun DashboardContent(
                         }
                     }
 
-                    // Store catalog & customers KPIs
+                    // Store catalog & customers — single refined metric surface
                     item(key = "catalog_kpis") {
-                        val mod = Modifier.dashboardEnter(4, reducedMotion)
-                        if (isWide) {
-                            Row(modifier = mod, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                DashboardKpiCard(strings.productsCount, num(metrics.productsCount), Icons.Outlined.Inventory2, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
-                                DashboardKpiCard(strings.customersCount, num(metrics.customersCount), Icons.Outlined.People, palette.positive, Modifier.weight(1f))
-                                DashboardKpiCard(strings.outOfStock, num(metrics.outOfStockCount), Icons.Outlined.RemoveShoppingCart, palette.negative, Modifier.weight(1f), subtitle = productsPartialSubtitle, onClick = onNavigateInventory)
-                                DashboardKpiCard(strings.lowStock, num(metrics.lowStockCount), Icons.Outlined.WarningAmber, palette.warning, Modifier.weight(1f), subtitle = productsPartialSubtitle, onClick = onNavigateInventory)
-                            }
-                        } else if (stackCountKpis) {
-                            Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                DashboardKpiCard(strings.productsCount, num(metrics.productsCount), Icons.Outlined.Inventory2, MaterialTheme.colorScheme.primary, Modifier.fillMaxWidth())
-                                DashboardKpiCard(strings.customersCount, num(metrics.customersCount), Icons.Outlined.People, palette.positive, Modifier.fillMaxWidth())
-                                DashboardKpiCard(strings.outOfStock, num(metrics.outOfStockCount), Icons.Outlined.RemoveShoppingCart, palette.negative, Modifier.fillMaxWidth(), subtitle = productsPartialSubtitle, onClick = onNavigateInventory)
-                                DashboardKpiCard(strings.lowStock, num(metrics.lowStockCount), Icons.Outlined.WarningAmber, palette.warning, Modifier.fillMaxWidth(), subtitle = productsPartialSubtitle, onClick = onNavigateInventory)
-                            }
-                        } else {
-                            Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    DashboardKpiCard(strings.productsCount, num(metrics.productsCount), Icons.Outlined.Inventory2, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
-                                    DashboardKpiCard(strings.customersCount, num(metrics.customersCount), Icons.Outlined.People, palette.positive, Modifier.weight(1f))
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    DashboardKpiCard(strings.outOfStock, num(metrics.outOfStockCount), Icons.Outlined.RemoveShoppingCart, palette.negative, Modifier.weight(1f), subtitle = productsPartialSubtitle, onClick = onNavigateInventory)
-                                    DashboardKpiCard(strings.lowStock, num(metrics.lowStockCount), Icons.Outlined.WarningAmber, palette.warning, Modifier.weight(1f), subtitle = productsPartialSubtitle, onClick = onNavigateInventory)
-                                }
-                            }
-                        }
+                        val catalogCells = listOf(
+                            MetricCellData(
+                                label = strings.productsCount,
+                                value = num(metrics.productsCount),
+                                icon = Icons.Outlined.Inventory2,
+                                accentColor = MaterialTheme.colorScheme.primary,
+                            ),
+                            MetricCellData(
+                                label = strings.customersCount,
+                                value = num(metrics.customersCount),
+                                icon = Icons.Outlined.People,
+                                accentColor = palette.positive,
+                            ),
+                            MetricCellData(
+                                label = strings.outOfStock,
+                                value = num(metrics.outOfStockCount),
+                                icon = Icons.Outlined.RemoveShoppingCart,
+                                accentColor = palette.negative,
+                                subtitle = productsPartialSubtitle,
+                                onClick = onNavigateInventory,
+                            ),
+                            MetricCellData(
+                                label = strings.lowStock,
+                                value = num(metrics.lowStockCount),
+                                icon = Icons.Outlined.WarningAmber,
+                                accentColor = palette.warning,
+                                subtitle = productsPartialSubtitle,
+                                onClick = onNavigateInventory,
+                            ),
+                        )
+                        RefinedMetricGroupCard(
+                            cells = catalogCells,
+                            forceStack = stackCountKpis,
+                            singleRow = isWide,
+                            modifier = Modifier.dashboardEnter(4, reducedMotion),
+                        )
                     }
 
                     // Top products leaderboard

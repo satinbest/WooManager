@@ -721,7 +721,10 @@ fun WooAreaLineChart(
         if (interactive && valueFormatter != null) {
             AnimatedContent(
                 targetState = activeIdx,
-                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
+                transitionSpec = {
+                    if (reducedMotion) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                    else fadeIn(tween(WooMotion.FAST_MS)) togetherWith fadeOut(tween(110))
+                },
                 label = "chart_tooltip",
             ) { idx ->
                 val displayIdx = idx ?: peakIndex
@@ -798,7 +801,7 @@ fun WooAreaLineChart(
         ) {
             val w = size.width
             val h = size.height
-            val gridColor = lineColor.copy(alpha = 0.13f)
+            val gridColor = lineColor.copy(alpha = 0.085f)
             for (i in 0..3) {
                 val y = h * i / 3f
                 drawLine(
@@ -837,7 +840,7 @@ fun WooAreaLineChart(
                 drawPath(
                     path = fillPath,
                     brush = Brush.verticalGradient(
-                        colors = listOf(lineColor.copy(alpha = 0.30f * anim), Color.Transparent),
+                        colors = listOf(lineColor.copy(alpha = 0.18f * anim), Color.Transparent),
                         startY = 0f,
                         endY = h,
                     ),
@@ -845,7 +848,7 @@ fun WooAreaLineChart(
                 drawPath(
                     path = linePath,
                     color = lineColor,
-                    style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round),
+                    style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round),
                 )
             }
             // Active vertical guide line when scrubbed
@@ -1090,18 +1093,18 @@ fun WooDonutChart(
                         } else Modifier
                     ),
             ) {
-                val baseStroke = 18.dp.toPx()
+                val baseStroke = 15.dp.toPx()
                 var startAngle = -90f
                 activeSegments.forEachIndexed { idx, seg ->
                     val isSelected = selectedIdx == idx
                     val dimmed = selectedIdx != null && !isSelected
-                    val stroke = if (isSelected) baseStroke + 5.dp.toPx() else baseStroke
-                    val inset = (baseStroke + 5.dp.toPx()) / 2f
+                    val stroke = if (isSelected) baseStroke + 4.dp.toPx() else baseStroke
+                    val inset = (baseStroke + 4.dp.toPx()) / 2f
                     val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
                     val fullSweep = (seg.value / total) * 360f
-                    val animatedSweep = (fullSweep - 2.2f).coerceAtLeast(1f) * anim
+                    val animatedSweep = (fullSweep - 2.6f).coerceAtLeast(1f) * anim
                     drawArc(
-                        color = if (dimmed) seg.color.copy(alpha = 0.28f) else seg.color,
+                        color = if (dimmed) seg.color.copy(alpha = 0.24f) else seg.color,
                         startAngle = startAngle,
                         sweepAngle = animatedSweep,
                         useCenter = false,
@@ -1114,7 +1117,10 @@ fun WooDonutChart(
             }
             AnimatedContent(
                 targetState = selectedSeg,
-                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                transitionSpec = {
+                    if (reducedMotion) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                    else fadeIn(tween(WooMotion.FAST_MS)) togetherWith fadeOut(tween(110))
+                },
                 label = "donut_center",
             ) { active ->
                 Column(

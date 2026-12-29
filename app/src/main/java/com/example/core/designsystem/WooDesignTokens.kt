@@ -62,6 +62,7 @@ import com.example.ui.theme.CrimsonError
 import com.example.ui.theme.LocalWooIsDarkTheme
 import com.example.ui.theme.MintDarkSecondary
 import com.example.ui.theme.MintSecondary
+import com.example.ui.theme.PlumDarkPrimary
 import com.example.ui.theme.PlumPrimary
 import com.example.ui.theme.PlumPrimaryLight
 import kotlinx.coroutines.delay
@@ -100,11 +101,12 @@ object WooRadius {
  * Centralized motion language for calm, crisp commerce analytics.
  */
 object WooMotion {
-    val EmphasizedDecel = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-    const val FAST_MS = 180
-    const val STANDARD_MS = 300
-    const val CHART_MS = 780
-    const val STAGGER_STEP_MS = 45L
+    val EmphasizedDecel = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+    const val FAST_MS = 160
+    const val STANDARD_MS = 260
+    const val CHART_MS = 720
+    const val STAGGER_STEP_MS = 32L
+    const val MAX_STAGGER_MS = 140L
 
     fun <T> crispSpring() = spring<T>(
         dampingRatio = Spring.DampingRatioNoBouncy,
@@ -157,15 +159,15 @@ fun rememberWooAnalyticsPalette(): WooAnalyticsPalette {
     return remember(isDark, cs) {
         if (isDark) {
             WooAnalyticsPalette(
-                heroStart = Color(0xFF23133D),
-                heroMid = Color(0xFF331C5A),
-                heroEnd = Color(0xFF19243B),
-                heroContent = Color(0xFFF6F2FF),
-                heroMuted = Color(0xFFC8BCE0),
-                heroDivider = Color.White.copy(alpha = 0.14f),
-                heroOrbPrimary = Color(0xFF9C72E8).copy(alpha = 0.22f),
-                heroOrbAccent = MintDarkSecondary.copy(alpha = 0.18f),
-                heroBorder = Color(0xFF9C72E8).copy(alpha = 0.28f),
+                heroStart = Color(0xFF1F1630),
+                heroMid = Color(0xFF281B3F),
+                heroEnd = Color(0xFF1B1926),
+                heroContent = Color(0xFFF7F4FC),
+                heroMuted = Color(0xFFC0B6D4),
+                heroDivider = Color.White.copy(alpha = 0.11f),
+                heroOrbPrimary = PlumDarkPrimary.copy(alpha = 0.10f),
+                heroOrbAccent = MintDarkSecondary.copy(alpha = 0.08f),
+                heroBorder = PlumDarkPrimary.copy(alpha = 0.20f),
                 positive = MintDarkSecondary,
                 negative = CrimsonDarkError,
                 warning = AmberDarkTertiary,
@@ -174,21 +176,119 @@ fun rememberWooAnalyticsPalette(): WooAnalyticsPalette {
             )
         } else {
             WooAnalyticsPalette(
-                heroStart = Color(0xFF3B1E66),
-                heroMid = PlumPrimary,
-                heroEnd = Color(0xFF2A3B6E),
+                heroStart = Color(0xFF2E1A4D),
+                heroMid = Color(0xFF3E2465),
+                heroEnd = Color(0xFF2B2046),
                 heroContent = Color.White,
-                heroMuted = Color.White.copy(alpha = 0.80f),
-                heroDivider = Color.White.copy(alpha = 0.18f),
-                heroOrbPrimary = PlumPrimaryLight.copy(alpha = 0.34f),
-                heroOrbAccent = MintSecondary.copy(alpha = 0.28f),
-                heroBorder = Color.White.copy(alpha = 0.18f),
+                heroMuted = Color.White.copy(alpha = 0.78f),
+                heroDivider = Color.White.copy(alpha = 0.14f),
+                heroOrbPrimary = PlumPrimaryLight.copy(alpha = 0.18f),
+                heroOrbAccent = MintSecondary.copy(alpha = 0.12f),
+                heroBorder = Color.White.copy(alpha = 0.12f),
                 positive = MintSecondary,
                 negative = CrimsonError,
                 warning = AmberTertiary,
                 chartPrimary = cs.primary,
                 chartOrders = MintSecondary,
             )
+        }
+    }
+}
+
+/**
+ * Splits a formatted currency string into (numericPart, unitPart) purely for typographic hierarchy.
+ * Does not modify, parse, or recalculate currency values.
+ */
+data class SplitMoneyDisplay(val amount: String, val unit: String?)
+
+fun splitMoneyDisplay(formatted: String): SplitMoneyDisplay {
+    val trimmed = formatted.trim()
+    if (trimmed.isEmpty()) return SplitMoneyDisplay("", null)
+    val lastSpace = trimmed.lastIndexOf(' ')
+    if (lastSpace <= 0 || lastSpace >= trimmed.lastIndex) {
+        return SplitMoneyDisplay(trimmed, null)
+    }
+    val head = trimmed.substring(0, lastSpace).trim()
+    val tail = trimmed.substring(lastSpace + 1).trim()
+    val tailHasDigit = tail.any { it.isDigit() }
+    val headHasDigit = head.any { it.isDigit() }
+    return if (headHasDigit && !tailHasDigit && tail.length <= 12) {
+        SplitMoneyDisplay(head, tail)
+    } else {
+        SplitMoneyDisplay(trimmed, null)
+    }
+}
+
+/**
+ * Renders a formatted currency value with tabular numerals and a calmer, slightly smaller trailing unit.
+ * Never truncates monetary figures.
+ */
+@Composable
+fun FormattedMoneyText(
+    formatted: String,
+    amountStyle: TextStyle,
+    amountColor: Color,
+    unitColor: Color = amountColor.copy(alpha = 0.74f),
+    unitStyle: TextStyle? = null,
+    amountFontWeight: FontWeight = FontWeight.Bold,
+    animated: Boolean = false,
+    reducedMotion: Boolean = rememberReducedMotion(),
+    modifier: Modifier = Modifier,
+) {
+    val parts = remember(formatted) { splitMoneyDisplay(formatted) }
+    val resolvedAmountStyle = remember(amountStyle) { amountStyle.copy(fontFeatureSettings = "tnum") }
+    val resolvedUnitStyle = remember(unitStyle, amountStyle) {
+        unitStyle ?: amountStyle.copy(
+            fontSize = amountStyle.fontSize * 0.58f,
+            lineHeight = amountStyle.lineHeight * 0.70f,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+    val drawText: @Composable (SplitMoneyDisplay) -> Unit = { display ->
+        val annotated = remember(display, amountColor, amountFontWeight, unitColor, resolvedUnitStyle) {
+            androidx.compose.ui.text.buildAnnotatedString {
+                pushStyle(
+                    androidx.compose.ui.text.SpanStyle(
+                        color = amountColor,
+                        fontWeight = amountFontWeight,
+                    ),
+                )
+                append(display.amount)
+                pop()
+                if (!display.unit.isNullOrBlank()) {
+                    append(" ")
+                    pushStyle(
+                        androidx.compose.ui.text.SpanStyle(
+                            color = unitColor,
+                            fontSize = resolvedUnitStyle.fontSize,
+                            fontWeight = resolvedUnitStyle.fontWeight,
+                        ),
+                    )
+                    append(display.unit)
+                    pop()
+                }
+            }
+        }
+        Text(
+            text = annotated,
+            style = resolvedAmountStyle,
+            modifier = modifier,
+        )
+    }
+    if (!animated || reducedMotion) {
+        drawText(parts)
+    } else {
+        AnimatedContent(
+            targetState = parts,
+            transitionSpec = {
+                (fadeIn(tween(WooMotion.STANDARD_MS - 40, easing = WooMotion.EmphasizedDecel)) +
+                    slideInVertically(tween(WooMotion.STANDARD_MS - 20, easing = WooMotion.EmphasizedDecel)) { it / 4 }) togetherWith
+                    (fadeOut(tween(130, easing = FastOutSlowInEasing)) +
+                        slideOutVertically(tween(150)) { -it / 5 })
+            },
+            label = "formatted_money_value",
+        ) { target ->
+            drawText(target)
         }
     }
 }
@@ -282,7 +382,7 @@ fun Modifier.dashboardEnter(
     if (reducedMotion) return this
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        val delayMs = (index * WooMotion.STAGGER_STEP_MS).coerceAtMost(260L)
+        val delayMs = (index * WooMotion.STAGGER_STEP_MS).coerceAtMost(WooMotion.MAX_STAGGER_MS)
         if (delayMs > 0L) delay(delayMs)
         progress.animateTo(
             targetValue = 1f,
@@ -291,7 +391,7 @@ fun Modifier.dashboardEnter(
     }
     return this.graphicsLayer {
         alpha = progress.value
-        translationY = (1f - progress.value) * 14.dp.toPx()
+        translationY = (1f - progress.value) * 10.dp.toPx()
     }
 }
 

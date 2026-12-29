@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -56,6 +57,16 @@ import com.example.domain.model.StoreConnection
 import com.example.feature.notifications.NotificationFormatter
 import java.math.BigDecimal
 import java.util.Locale
+
+data class MetricCellData(
+    val label: String,
+    val value: String,
+    val icon: ImageVector,
+    val accentColor: Color,
+    val isMoney: Boolean = false,
+    val subtitle: String? = null,
+    val onClick: (() -> Unit)? = null,
+)
 
 @Composable
 fun DashboardTopHeader(
@@ -92,19 +103,19 @@ fun DashboardTopHeader(
         Row(
             modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(WooSpacing.md),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box {
                 StoreFaviconAvatar(
                     faviconUrl = store?.faviconUrl.orEmpty(),
                     contentDescription = store?.name ?: strings.appName,
-                    size = 44.dp,
+                    size = 40.dp,
                 )
                 Box(
                     modifier = Modifier
-                        .size(12.dp)
+                        .size(11.dp)
                         .align(Alignment.BottomEnd)
-                        .offset(x = 2.dp, y = 2.dp)
+                        .offset(x = 1.dp, y = 1.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.background)
                         .padding(2.dp)
@@ -115,7 +126,7 @@ fun DashboardTopHeader(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = store?.name ?: strings.appName,
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
@@ -123,11 +134,11 @@ fun DashboardTopHeader(
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Text(
                         text = if (isOnline) {
-                            if (isFa) "آنلاین • API v3" else "Online • API v3"
+                            if (isFa) "آنلاین" else "Online"
                         } else {
                             if (isFa) "آفلاین" else "Offline"
                         },
@@ -138,9 +149,9 @@ fun DashboardTopHeader(
                     )
                     if (!lastSyncLabel.isNullOrBlank()) {
                         Text(
-                            text = "•",
+                            text = "·",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                         )
                         Text(
                             text = lastSyncLabel,
@@ -179,7 +190,8 @@ fun DashboardTopHeader(
                     Icon(
                         imageVector = if (unreadNotifications > 0) Icons.Outlined.NotificationsActive else Icons.Outlined.Notifications,
                         contentDescription = bellDesc,
-                        tint = MaterialTheme.colorScheme.onSurface,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp),
                     )
                 }
             }
@@ -190,7 +202,8 @@ fun DashboardTopHeader(
                 Icon(
                     imageVector = Icons.Outlined.Storefront,
                     contentDescription = strings.moreStores,
-                    tint = MaterialTheme.colorScheme.onSurface,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
                 )
             }
             val refreshRotation = if (isRefreshing && !reducedMotion) {
@@ -212,8 +225,10 @@ fun DashboardTopHeader(
                 Icon(
                     imageVector = Icons.Outlined.Refresh,
                     contentDescription = strings.retry,
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.rotate(refreshRotation),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .rotate(refreshRotation),
                 )
             }
         }
@@ -253,8 +268,8 @@ fun HeroRevenueCard(
         ),
         shape = RoundedCornerShape(WooRadius.hero),
         color = Color.Transparent,
-        tonalElevation = 4.dp,
-        shadowElevation = 6.dp,
+        tonalElevation = 0.dp,
+        shadowElevation = 2.dp,
     ) {
         Box(
             modifier = Modifier
@@ -265,35 +280,26 @@ fun HeroRevenueCard(
                     ),
                 ),
         ) {
-            // Subtle architectural gradient orbs
+            // Restrained atmospheric tonal sheen (no neon glow orbs)
             Canvas(modifier = Modifier.matchParentSize()) {
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(palette.heroOrbPrimary, Color.Transparent),
-                        center = Offset(size.width * 0.14f, size.height * 0.12f),
-                        radius = size.maxDimension * 0.56f,
+                        center = Offset(size.width * 0.12f, size.height * 0.0f),
+                        radius = size.maxDimension * 0.62f,
                     ),
-                    radius = size.maxDimension * 0.56f,
-                    center = Offset(size.width * 0.14f, size.height * 0.12f),
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(palette.heroOrbAccent, Color.Transparent),
-                        center = Offset(size.width * 0.90f, size.height * 0.90f),
-                        radius = size.maxDimension * 0.48f,
-                    ),
-                    radius = size.maxDimension * 0.48f,
-                    center = Offset(size.width * 0.90f, size.height * 0.90f),
+                    radius = size.maxDimension * 0.62f,
+                    center = Offset(size.width * 0.12f, size.height * 0.0f),
                 )
             }
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(WooSpacing.heroPadding),
-                verticalArrangement = Arrangement.SpaceBetween,
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(WooSpacing.sm)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -301,7 +307,7 @@ fun HeroRevenueCard(
                         itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "${strings.netSales} • $rangeLabel",
+                            text = "${strings.netSales} · $rangeLabel",
                             style = MaterialTheme.typography.labelLarge,
                             color = palette.heroMuted,
                             maxLines = 1,
@@ -309,7 +315,7 @@ fun HeroRevenueCard(
                         )
                         if (metrics.isOrdersPartial) {
                             Surface(
-                                color = palette.warning.copy(alpha = 0.34f),
+                                color = palette.warning.copy(alpha = 0.28f),
                                 shape = RoundedCornerShape(WooRadius.pill),
                                 modifier = Modifier.testTag("hero_partial_badge"),
                             ) {
@@ -331,11 +337,12 @@ fun HeroRevenueCard(
                         }
                     }
 
-                    AnimatedKpiText(
-                        text = money(metrics.netSales),
-                        style = MaterialTheme.typography.displaySmall,
-                        color = palette.heroContent,
-                        fontWeight = FontWeight.Bold,
+                    FormattedMoneyText(
+                        formatted = money(metrics.netSales),
+                        amountStyle = MaterialTheme.typography.displayMedium,
+                        amountColor = palette.heroContent,
+                        unitColor = palette.heroMuted,
+                        animated = true,
                         reducedMotion = reducedMotion,
                     )
 
@@ -343,45 +350,42 @@ fun HeroRevenueCard(
                         Text(
                             text = if (isFa) "$compText نسبت به دوره قبل" else "$compText vs previous period",
                             style = MaterialTheme.typography.labelSmall,
-                            color = palette.heroMuted.copy(alpha = 0.85f),
-                        )
-                    }
-
-                    if (sparklineValues.size >= 2) {
-                        Spacer(Modifier.height(2.dp))
-                        MiniSparkline(
-                            values = sparklineValues,
-                            lineColor = palette.positive,
-                            height = 40.dp,
-                            reducedMotion = reducedMotion,
+                            color = palette.heroMuted.copy(alpha = 0.80f),
                         )
                     }
                 }
 
-                Column {
-                    Spacer(Modifier.height(WooSpacing.md))
+                if (sparklineValues.size >= 2) {
+                    MiniSparkline(
+                        values = sparklineValues,
+                        lineColor = palette.positive,
+                        height = 34.dp,
+                        reducedMotion = reducedMotion,
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     HorizontalDivider(color = palette.heroDivider)
-                    Spacer(Modifier.height(WooSpacing.md))
                     val fontScale = LocalDensity.current.fontScale
                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                        val stackStats = shouldStackRow(maxWidth, fontScale, 340f)
+                        val stackStats = shouldStackRow(maxWidth, fontScale, 330f)
                         if (stackStats) {
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                HeroMiniStat(strings.grossSales, money(metrics.grossSales), palette.heroMuted, palette.heroContent)
+                                HeroMiniStat(strings.grossSales, money(metrics.grossSales), palette.heroMuted, palette.heroContent, isMoney = true)
                                 HeroMiniStat(strings.ordersCount, num(metrics.ordersCount), palette.heroMuted, palette.heroContent)
-                                HeroMiniStat(strings.avgOrderValue, money(metrics.averageOrderValue), palette.heroMuted, palette.heroContent)
+                                HeroMiniStat(strings.avgOrderValue, money(metrics.averageOrderValue), palette.heroMuted, palette.heroContent, isMoney = true)
                             }
                         } else {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                HeroMiniStat(strings.grossSales, money(metrics.grossSales), palette.heroMuted, palette.heroContent, Modifier.weight(1f))
-                                HeroMiniStat(strings.ordersCount, num(metrics.ordersCount), palette.heroMuted, palette.heroContent, Modifier.weight(0.65f))
-                                HeroMiniStat(strings.avgOrderValue, money(metrics.averageOrderValue), palette.heroMuted, palette.heroContent, Modifier.weight(1f))
+                                HeroMiniStat(strings.grossSales, money(metrics.grossSales), palette.heroMuted, palette.heroContent, isMoney = true, modifier = Modifier.weight(1f))
+                                HeroMiniStat(strings.ordersCount, num(metrics.ordersCount), palette.heroMuted, palette.heroContent, modifier = Modifier.weight(0.55f))
+                                HeroMiniStat(strings.avgOrderValue, money(metrics.averageOrderValue), palette.heroMuted, palette.heroContent, isMoney = true, modifier = Modifier.weight(1f))
                             }
                         }
                     }
@@ -397,6 +401,7 @@ private fun HeroMiniStat(
     value: String,
     labelColor: Color,
     valueColor: Color,
+    isMoney: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -407,12 +412,172 @@ private fun HeroMiniStat(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
-            color = valueColor,
-            fontWeight = FontWeight.Bold,
+        if (isMoney) {
+            FormattedMoneyText(
+                formatted = value,
+                amountStyle = MaterialTheme.typography.titleSmall,
+                amountColor = valueColor,
+                unitColor = labelColor,
+            )
+        } else {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                color = valueColor,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
+
+/**
+ * Unified, calm metric surface holding 4 KPI cells separated by hairline dividers.
+ * Eliminates the clutter of 4 separate identical bordered cards and uses zero IntrinsicSize.
+ */
+@Composable
+fun RefinedMetricGroupCard(
+    cells: List<MetricCellData>,
+    forceStack: Boolean,
+    singleRow: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (cells.isEmpty()) return
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(WooRadius.card),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        tonalElevation = 0.dp,
+    ) {
+        val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
+        when {
+            singleRow -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    cells.forEachIndexed { idx, cell ->
+                        if (idx > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(vertical = 12.dp)
+                                    .width(1.dp)
+                                    .height(48.dp)
+                                    .background(dividerColor),
+                            )
+                        }
+                        RefinedMetricCell(cell = cell, modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+            forceStack -> {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    cells.forEachIndexed { idx, cell ->
+                        if (idx > 0) HorizontalDivider(color = dividerColor)
+                        RefinedMetricCell(cell = cell, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+            else -> {
+                val rows = cells.chunked(2)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    rows.forEachIndexed { rowIdx, pair ->
+                        if (rowIdx > 0) HorizontalDivider(color = dividerColor)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            pair.forEachIndexed { colIdx, cell ->
+                                if (colIdx > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(vertical = 12.dp)
+                                            .width(1.dp)
+                                            .height(48.dp)
+                                            .background(dividerColor),
+                                    )
+                                }
+                                RefinedMetricCell(cell = cell, modifier = Modifier.weight(1f))
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RefinedMetricCell(
+    cell: MetricCellData,
+    modifier: Modifier = Modifier,
+) {
+    val reducedMotion = rememberReducedMotion()
+    val interaction = remember { MutableInteractionSource() }
+    val baseMod = modifier
+        .then(
+            if (cell.onClick != null) {
+                Modifier
+                    .pressScale(interaction, reducedMotion, pressedScale = 0.98f)
+                    .clickable(interactionSource = interaction, indication = ripple()) { cell.onClick.invoke() }
+            } else Modifier
         )
+        .padding(horizontal = 14.dp, vertical = 13.dp)
+
+    Column(
+        modifier = baseMod,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = cell.icon,
+                contentDescription = null,
+                tint = cell.accentColor,
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                text = cell.label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (cell.isMoney) {
+            FormattedMoneyText(
+                formatted = cell.value,
+                amountStyle = MaterialTheme.typography.titleMedium,
+                amountColor = MaterialTheme.colorScheme.onSurface,
+                unitColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                animated = true,
+                reducedMotion = reducedMotion,
+            )
+        } else {
+            AnimatedKpiText(
+                text = cell.value,
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Bold,
+                reducedMotion = reducedMotion,
+            )
+        }
+        if (!cell.subtitle.isNullOrBlank()) {
+            Text(
+                text = cell.subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -460,12 +625,12 @@ fun FinancialBreakdownCard(
                 onActionClick = onNavigateReports,
             )
 
-            // Proportional Net vs Deductions bar
+            // Calm proportional Net vs Deductions bar
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(10.dp)
+                        .height(8.dp)
                         .clip(RoundedCornerShape(WooRadius.pill))
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                 ) {
@@ -503,7 +668,7 @@ fun FinancialBreakdownCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = if (isFa) "خالص vs کسورات" else "Net vs deductions",
+                        text = if (isFa) "خالص در برابر کسورات" else "Net vs deductions",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -517,18 +682,18 @@ fun FinancialBreakdownCard(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 FinancialRow(strings.grossSales, money(metrics.grossSales), MaterialTheme.colorScheme.onSurface)
                 FinancialRow(strings.netSales, money(metrics.netSales), palette.positive)
             }
 
             AnimatedVisibility(
                 visible = expanded,
-                enter = fadeIn(tween(if (reducedMotion) 0 else 200)) + expandVertically(),
-                exit = fadeOut(tween(if (reducedMotion) 0 else 150)) + shrinkVertically(),
+                enter = fadeIn(tween(if (reducedMotion) 0 else WooMotion.FAST_MS)) + expandVertically(),
+                exit = fadeOut(tween(if (reducedMotion) 0 else 130)) + shrinkVertically(),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f))
                     FinancialRow(strings.tax, money(metrics.taxTotal), MaterialTheme.colorScheme.onSurfaceVariant)
                     FinancialRow(strings.shipping, money(metrics.shippingTotal), MaterialTheme.colorScheme.onSurfaceVariant)
                     FinancialRow(strings.discount, money(metrics.discountTotal), palette.warning)
@@ -547,7 +712,7 @@ fun FinancialBreakdownCard(
                     text = if (expanded) {
                         if (isFa) "بستن جزئیات مالی" else "Hide details"
                     } else {
-                        if (isFa) "نمایش مالیات، ارسال، تخفیف و مرجوعی" else "Show tax, shipping, discount & refunds"
+                        if (isFa) "مالیات، ارسال، تخفیف و مرجوعی" else "Tax, shipping, discount & refunds"
                     },
                     style = MaterialTheme.typography.labelMedium,
                 )
@@ -576,7 +741,10 @@ private fun FinancialRow(label: String, value: String, valueColor: Color) {
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Refined single-surface quick actions bar (4-column icon-above-label, or 2x2 when narrow/large font).
+ * Preserves dashboard_quick_action_0..3 test tags and 48dp+ accessible targets.
+ */
 @Composable
 fun QuickActionsStrip(
     isFa: Boolean,
@@ -589,48 +757,80 @@ fun QuickActionsStrip(
 ) {
     val actions = listOf(
         Triple(strings.navOrders, Icons.Outlined.ShoppingBag, onNavigateOrders),
-        Triple(if (isFa) "مدیریت انبار" else "Inventory", Icons.Outlined.Inventory2, onNavigateInventory),
+        Triple(if (isFa) "انبار" else "Inventory", Icons.Outlined.Inventory2, onNavigateInventory),
         Triple(strings.moreReports, Icons.AutoMirrored.Outlined.TrendingUp, onNavigateReports),
         Triple(strings.moreStores, Icons.Outlined.Storefront, onNavigateStores),
     )
-    FlowRow(
+    val fontScale = LocalDensity.current.fontScale
+    Surface(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        shape = RoundedCornerShape(WooRadius.card),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        actions.forEachIndexed { idx, (label, icon, onClick) ->
-            val interaction = remember { MutableInteractionSource() }
-            Surface(
-                shape = RoundedCornerShape(WooRadius.control),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                onClick = onClick,
-                interactionSource = interaction,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .pressScale(interaction)
-                    .testTag("dashboard_quick_action_$idx"),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    SingleLineLabel(
-                        text = label,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(4.dp)) {
+            val useTwoByTwo = shouldStackRow(maxWidth, fontScale, 320f)
+            if (useTwoByTwo) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    listOf(0 to 1, 2 to 3).forEach { (a, b) ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            QuickActionTile(actions[a], a, Modifier.weight(1f))
+                            QuickActionTile(actions[b], b, Modifier.weight(1f))
+                        }
+                    }
+                }
+            } else {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    actions.forEachIndexed { idx, action ->
+                        QuickActionTile(action, idx, Modifier.weight(1f))
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun QuickActionTile(
+    action: Triple<String, ImageVector, () -> Unit>,
+    idx: Int,
+    modifier: Modifier = Modifier,
+) {
+    val (label, icon, onClick) = action
+    val reducedMotion = rememberReducedMotion()
+    val interaction = remember { MutableInteractionSource() }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier
+            .heightIn(min = 64.dp)
+            .clip(RoundedCornerShape(WooRadius.control))
+            .pressScale(interaction, reducedMotion, pressedScale = 0.96f)
+            .clickable(interactionSource = interaction, indication = ripple(), onClick = onClick)
+            .testTag("dashboard_quick_action_$idx")
+            .padding(horizontal = 6.dp, vertical = 10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        SingleLineLabel(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 
@@ -650,39 +850,32 @@ fun InventoryAttentionBanner(
     Surface(
         onClick = onNavigateInventory,
         interactionSource = interaction,
-        shape = RoundedCornerShape(WooRadius.card),
-        color = accent.copy(alpha = 0.11f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.34f)),
+        shape = RoundedCornerShape(WooRadius.control),
+        color = accent.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.26f)),
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 56.dp)
             .pressScale(interaction)
             .testTag("dashboard_inventory_alert"),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(11.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(accent.copy(alpha = 0.18f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = if (outOfStockCount > 0) Icons.Outlined.RemoveShoppingCart else Icons.Outlined.WarningAmber,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Icon(
+                imageVector = if (outOfStockCount > 0) Icons.Outlined.RemoveShoppingCart else Icons.Outlined.WarningAmber,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(20.dp),
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
-                    text = if (isFa) "نیاز به بررسی موجودی انبار" else "Inventory needs attention",
-                    style = MaterialTheme.typography.titleSmall,
+                    text = if (isFa) "نیاز به بررسی موجودی" else "Inventory needs attention",
+                    style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -693,7 +886,7 @@ fun InventoryAttentionBanner(
                     if (lowStockCount > 0) {
                         add(if (isFa) "${num(lowStockCount)} کم‌موجود" else "$lowStockCount low stock")
                     }
-                }.joinToString(" • ")
+                }.joinToString(" · ")
                 Text(
                     text = summary,
                     style = MaterialTheme.typography.bodySmall,
@@ -704,109 +897,9 @@ fun InventoryAttentionBanner(
                 imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                 contentDescription = if (isFa) "رفتن به انبار" else "Open inventory",
                 tint = accent,
+                modifier = Modifier.size(20.dp),
             )
         }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun DashboardKpiCard(
-    title: String,
-    value: String,
-    icon: ImageVector,
-    accentColor: Color,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-    onClick: (() -> Unit)? = null,
-) {
-    val reducedMotion = rememberReducedMotion()
-    val interaction = remember { MutableInteractionSource() }
-    val cardMod = if (onClick != null) {
-        modifier.pressScale(interaction, reducedMotion)
-    } else {
-        modifier
-    }
-
-    val content: @Composable () -> Unit = {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(6.dp))
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(accentColor.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            AnimatedKpiText(
-                text = value,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.Bold,
-                reducedMotion = reducedMotion,
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(Modifier.height(4.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Box(
-                modifier = Modifier
-                    .width(28.dp)
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(WooRadius.pill))
-                    .background(accentColor.copy(alpha = 0.65f)),
-            )
-        }
-    }
-
-    if (onClick != null) {
-        Surface(
-            onClick = onClick,
-            interactionSource = interaction,
-            shape = RoundedCornerShape(WooRadius.card),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.68f)),
-            modifier = cardMod,
-        ) { content() }
-    } else {
-        Surface(
-            shape = RoundedCornerShape(WooRadius.card),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.68f)),
-            modifier = cardMod,
-        ) { content() }
     }
 }
 
@@ -832,19 +925,10 @@ fun TopProductsCard(
             metrics.topProducts.forEachIndexed { index, item ->
                 val priceText = money(item.total)
                 val share = DashboardVisualMath.computeShare(item.total, maxTotal)
-                val rankBg = when (index) {
-                    0 -> MaterialTheme.colorScheme.primary
-                    1 -> MaterialTheme.colorScheme.secondary
-                    2 -> MaterialTheme.colorScheme.tertiary
-                    else -> MaterialTheme.colorScheme.primaryContainer
-                }
-                val rankFg = when (index) {
-                    0 -> MaterialTheme.colorScheme.onPrimary
-                    1 -> MaterialTheme.colorScheme.onSecondary
-                    2 -> MaterialTheme.colorScheme.onTertiary
-                    else -> MaterialTheme.colorScheme.onPrimaryContainer
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                val isFirst = index == 0
+                val rankBg = if (isFirst) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                val rankFg = if (isFirst) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                         val stackPrice = shouldStackRow(maxWidth, fontScale, 300f)
                         val infoRow: @Composable (Modifier) -> Unit = { m ->
@@ -855,14 +939,14 @@ fun TopProductsCard(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(30.dp)
-                                        .clip(RoundedCornerShape(9.dp))
+                                        .size(26.dp)
+                                        .clip(CircleShape)
                                         .background(rankBg),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
                                         text = num(index + 1),
-                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                         color = rankFg,
                                         fontWeight = FontWeight.Bold,
                                     )
@@ -876,7 +960,7 @@ fun TopProductsCard(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = if (isFa) "${num(item.quantity)} عدد فروخته‌شده" else "${item.quantity} sold",
+                                        text = if (isFa) "${num(item.quantity)} فروش" else "${item.quantity} sold",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -886,12 +970,12 @@ fun TopProductsCard(
                         if (stackPrice) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 infoRow(Modifier.fillMaxWidth())
-                                Text(
-                                    text = priceText,
-                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(start = 40.dp),
+                                FormattedMoneyText(
+                                    formatted = priceText,
+                                    amountStyle = MaterialTheme.typography.labelLarge,
+                                    amountColor = MaterialTheme.colorScheme.onSurface,
+                                    unitColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(start = 36.dp),
                                 )
                             }
                         } else {
@@ -902,23 +986,23 @@ fun TopProductsCard(
                             ) {
                                 infoRow(Modifier.weight(1f))
                                 Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = priceText,
-                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
+                                FormattedMoneyText(
+                                    formatted = priceText,
+                                    amountStyle = MaterialTheme.typography.labelLarge,
+                                    amountColor = MaterialTheme.colorScheme.onSurface,
+                                    unitColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
                     }
                     AnimatedProportionBar(
                         fraction = share,
-                        color = if (index == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
-                        height = 5.dp,
+                        color = if (isFirst) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                        height = 4.dp,
                     )
                 }
                 if (index < metrics.topProducts.lastIndex) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                 }
             }
         }
@@ -944,7 +1028,7 @@ fun OrderSummaryMiniRow(
         interactionSource = interaction,
         shape = RoundedCornerShape(WooRadius.card),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.68f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
             .fillMaxWidth()
             .pressScale(interaction),
@@ -954,95 +1038,89 @@ fun OrderSummaryMiniRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .drawBehind {
-                    val stripeWidth = 4.dp.toPx()
+                    val stripeWidth = 3.dp.toPx()
                     val left = if (isRtl) size.width - stripeWidth else 0f
                     drawRect(
-                        color = statusColor.copy(alpha = 0.85f),
+                        color = statusColor.copy(alpha = 0.82f),
                         topLeft = Offset(left, 0f),
                         size = Size(stripeWidth, size.height),
                     )
                 }
-                .padding(start = 17.dp, end = 13.dp, top = 12.dp, bottom = 12.dp),
+                .padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
         ) {
-                val stackPrice = shouldStackRow(maxWidth, fontScale, 310f)
-                val orderHeader: @Composable () -> Unit = {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "#${PersianNumbers.formatDigits(order.number, isFa)}",
-                            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.Bold,
-                            softWrap = false,
-                        )
-                        OrderStatusBadge(status = order.status, isFa = isFa, customLabel = customStatusLabel)
-                    }
-                    Spacer(Modifier.height(4.dp))
+            val stackPrice = shouldStackRow(maxWidth, fontScale, 310f)
+            val orderHeader: @Composable () -> Unit = {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
-                        text = order.customerDisplayName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = if (stackPrice) 2 else 1,
-                        overflow = TextOverflow.Ellipsis,
+                        text = "#${PersianNumbers.formatDigits(order.number, isFa)}",
+                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        softWrap = false,
                     )
-                    Text(
-                        text = formattedDate,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    OrderStatusBadge(status = order.status, isFa = isFa, customLabel = customStatusLabel)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = order.customerDisplayName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = if (stackPrice) 2 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = formattedDate,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (stackPrice) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    orderHeader()
+                    FormattedMoneyText(
+                        formatted = formattedTotal,
+                        amountStyle = MaterialTheme.typography.titleSmall,
+                        amountColor = MaterialTheme.colorScheme.onSurface,
+                        unitColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (stackPrice) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         orderHeader()
-                        Text(
-                            text = formattedTotal,
-                            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
                     }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            orderHeader()
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = formattedTotal,
-                            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
+                    Spacer(Modifier.width(10.dp))
+                    FormattedMoneyText(
+                        formatted = formattedTotal,
+                        amountStyle = MaterialTheme.typography.titleSmall,
+                        amountColor = MaterialTheme.colorScheme.onSurface,
+                        unitColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.wrapContentWidth(),
+                    )
                 }
             }
         }
     }
-
+}
 
 @Composable
 fun DashboardLoadingSkeleton() {
     Column(verticalArrangement = Arrangement.spacedBy(WooSpacing.sectionGap)) {
-        SkeletonBox(heightDp = 178)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SkeletonBox(modifier = Modifier.weight(1f), heightDp = 104)
-            SkeletonBox(modifier = Modifier.weight(1f), heightDp = 104)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SkeletonBox(modifier = Modifier.weight(1f), heightDp = 104)
-            SkeletonBox(modifier = Modifier.weight(1f), heightDp = 104)
-        }
-        SkeletonBox(heightDp = 220)
-        SkeletonBox(heightDp = 160)
+        SkeletonBox(heightDp = 186)
+        SkeletonBox(heightDp = 72)
+        SkeletonBox(heightDp = 152)
+        SkeletonBox(heightDp = 224)
+        SkeletonBox(heightDp = 148)
     }
 }
 
@@ -1076,14 +1154,14 @@ fun PartialDataBanner(
                 }
             )
         }
-    }.joinToString(" • ")
+    }.joinToString(" · ")
     val reasonText = (if (isFa) metrics.partialReasonFa else metrics.partialReasonEn).trim()
     val strings = LocalAppStrings.current
 
     Surface(
-        shape = RoundedCornerShape(WooRadius.card),
-        color = palette.warning.copy(alpha = 0.13f),
-        border = BorderStroke(1.dp, palette.warning.copy(alpha = 0.42f)),
+        shape = RoundedCornerShape(WooRadius.control),
+        color = palette.warning.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, palette.warning.copy(alpha = 0.30f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("dashboard_partial_banner"),
@@ -1104,7 +1182,7 @@ fun PartialDataBanner(
                         imageVector = Icons.Outlined.WarningAmber,
                         contentDescription = null,
                         tint = palette.warning,
-                        modifier = Modifier.padding(top = 2.dp),
+                        modifier = Modifier.padding(top = 2.dp).size(18.dp),
                     )
                     Column(
                         modifier = Modifier.weight(1f),
@@ -1174,25 +1252,29 @@ fun RangeFilterChip(
 ) {
     val bg by animateColorAsState(
         targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-        animationSpec = tween(WooMotion.FAST_MS),
+        animationSpec = tween(WooMotion.FAST_MS, easing = WooMotion.EmphasizedDecel),
         label = "range_chip_bg",
     )
     val fg by animateColorAsState(
         targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = tween(WooMotion.FAST_MS),
+        animationSpec = tween(WooMotion.FAST_MS, easing = WooMotion.EmphasizedDecel),
         label = "range_chip_fg",
     )
-    val borderColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        animationSpec = tween(WooMotion.FAST_MS),
+        label = "range_chip_border",
+    )
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(WooRadius.chip),
+        shape = RoundedCornerShape(WooRadius.pill),
         color = bg,
         border = BorderStroke(1.dp, borderColor),
         modifier = modifier.heightIn(min = 48.dp),
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp),
         ) {
             SingleLineLabel(
                 text = label,
@@ -1213,8 +1295,8 @@ fun ChartModeToggle(
 ) {
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(WooRadius.chip))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+            .clip(RoundedCornerShape(WooRadius.pill))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -1225,13 +1307,13 @@ fun ChartModeToggle(
             val selected = showOrders == isOrders
             val bg by animateColorAsState(
                 targetValue = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                animationSpec = tween(WooMotion.FAST_MS),
+                animationSpec = tween(WooMotion.FAST_MS, easing = WooMotion.EmphasizedDecel),
                 label = "chart_toggle_bg",
             )
             Surface(
                 onClick = { onSelectOrders(isOrders) },
                 color = bg,
-                shape = RoundedCornerShape(9.dp),
+                shape = RoundedCornerShape(WooRadius.pill),
                 shadowElevation = if (selected) 1.dp else 0.dp,
                 modifier = Modifier
                     .heightIn(min = 48.dp)
@@ -1239,7 +1321,7 @@ fun ChartModeToggle(
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
                     SingleLineLabel(
                         text = label,

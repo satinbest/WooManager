@@ -20,39 +20,39 @@ val CrimsonError = Color(0xFFC53030)
 val CrimsonErrorContainer = Color(0xFFFEE2E2)
 val OnCrimsonErrorContainer = Color(0xFF5B0F0F)
 
-// Neutrals Light
-val SurfaceBgLight = Color(0xFFF8F7FB)
+// Neutrals Light — calm warm-cool paper tones for Refined Commerce
+val SurfaceBgLight = Color(0xFFF6F5F8)
 val SurfaceCardLight = Color(0xFFFFFFFF)
-val SurfaceVariantLight = Color(0xFFF1EDF7)
-val OutlineLight = Color(0xFFD9D1E6)
-val OutlineVariantLight = Color(0xFFEAE5F3)
-val OnSurfaceLight = Color(0xFF1A1625)
-val OnSurfaceVariantLight = Color(0xFF5B536A)
+val SurfaceVariantLight = Color(0xFFEFEDF3)
+val OutlineLight = Color(0xFFD7D2E0)
+val OutlineVariantLight = Color(0xFFE8E4EF)
+val OnSurfaceLight = Color(0xFF17141F)
+val OnSurfaceVariantLight = Color(0xFF5D576B)
 
-// Dark mode palette
-val PlumDarkPrimary = Color(0xFFC9B0F5)
-val OnPlumDarkPrimary = Color(0xFF2E1257)
-val PlumDarkContainer = Color(0xFF3E2268)
+// Dark mode palette — deep obsidian-plum neutrals
+val PlumDarkPrimary = Color(0xFFCBB4F7)
+val OnPlumDarkPrimary = Color(0xFF28104B)
+val PlumDarkContainer = Color(0xFF39205E)
 val OnPlumDarkContainer = Color(0xFFEDE4FF)
 
-val MintDarkSecondary = Color(0xFF5FE0B0)
+val MintDarkSecondary = Color(0xFF58D9A8)
 val OnMintDarkSecondary = Color(0xFF003824)
-val MintDarkContainer = Color(0xFF0D4A35)
+val MintDarkContainer = Color(0xFF0D4431)
 val OnMintDarkContainer = Color(0xFFD8F6EA)
 
-val AmberDarkTertiary = Color(0xFFFBBF24)
-val AmberDarkContainer = Color(0xFF5A3800)
+val AmberDarkTertiary = Color(0xFFF5B93A)
+val AmberDarkContainer = Color(0xFF523400)
 
-val CrimsonDarkError = Color(0xFFFCA5A5)
-val CrimsonDarkContainer = Color(0xFF5C1515)
+val CrimsonDarkError = Color(0xFFF89C9C)
+val CrimsonDarkContainer = Color(0xFF541515)
 
-val SurfaceBgDark = Color(0xFF110E19)
-val SurfaceCardDark = Color(0xFF1A1526)
-val SurfaceVariantDark = Color(0xFF241E33)
-val OutlineDark = Color(0xFF3E3552)
-val OutlineVariantDark = Color(0xFF2E273F)
-val OnSurfaceDark = Color(0xFFF2EEF9)
-val OnSurfaceVariantDark = Color(0xFFB9B0CA)
+val SurfaceBgDark = Color(0xFF0F0D14)
+val SurfaceCardDark = Color(0xFF18151F)
+val SurfaceVariantDark = Color(0xFF221E2C)
+val OutlineDark = Color(0xFF393247)
+val OutlineVariantDark = Color(0xFF292334)
+val OnSurfaceDark = Color(0xFFF3F0F8)
+val OnSurfaceVariantDark = Color(0xFFB3ACC2)
 
 // Semantic status colors
 val StatusPending = Color(0xFFD97706)
