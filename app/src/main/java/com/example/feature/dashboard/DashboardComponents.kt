@@ -31,15 +31,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.core.designsystem.*
 import com.example.core.localization.AppLanguage
@@ -235,7 +239,10 @@ fun HeroRevenueCard(
         PersianNumbers.formatDigits(String.format(Locale.US, "%s%.1f%%", sign, it), isFa)
     }
     val sparklineValues = remember(metrics.salesSeries) {
-        metrics.salesSeries.map { it.netSales.toFloat().coerceAtLeast(0f) }
+        metrics.salesSeries.map { bucket ->
+            val v = bucket.netSales.toFloat()
+            if (v.isFinite()) v.coerceAtLeast(0f) else 0f
+        }
     }
 
     Surface(
@@ -942,22 +949,21 @@ fun OrderSummaryMiniRow(
             .fillMaxWidth()
             .pressScale(interaction),
     ) {
-        Row(
+        val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(IntrinsicSize.Min),
+                .drawBehind {
+                    val stripeWidth = 4.dp.toPx()
+                    val left = if (isRtl) size.width - stripeWidth else 0f
+                    drawRect(
+                        color = statusColor.copy(alpha = 0.85f),
+                        topLeft = Offset(left, 0f),
+                        size = Size(stripeWidth, size.height),
+                    )
+                }
+                .padding(start = 17.dp, end = 13.dp, top = 12.dp, bottom = 12.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .fillMaxHeight()
-                    .background(statusColor.copy(alpha = 0.85f)),
-            )
-            BoxWithConstraints(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 13.dp, vertical = 12.dp),
-            ) {
                 val stackPrice = shouldStackRow(maxWidth, fontScale, 310f)
                 val orderHeader: @Composable () -> Unit = {
                     FlowRow(
@@ -1021,7 +1027,7 @@ fun OrderSummaryMiniRow(
             }
         }
     }
-}
+
 
 @Composable
 fun DashboardLoadingSkeleton() {

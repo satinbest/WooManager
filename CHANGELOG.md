@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.15 (2026-12-29)
+- رفع کرش اجرایی (`IllegalStateException: Asking for intrinsic measurements of SubcomposeLayout layouts is not supported`) در صفحه داشبورد نسخه `1.0.14` هنگام نمایش سفارش‌های اخیر و همچنین در حالت نمایشگر عریض (`>= 540dp`).
+- اصلاح `OrderSummaryMiniRow` در `DashboardComponents.kt` با حذف `Row(Modifier.height(IntrinsicSize.Min))` و رسم نوار رنگی تمام‌ارتفاع وضعیت سفارش از طریق `drawBehind` با پشتیبانی کامل از راست‌به‌چپ فارسی (RTL) و چپ‌به‌راست انگلیسی (LTR) بدون استفاده از ارتفاع ثابت یا اندازه‌گیری intrinsic.
+- اصلاح چیدمان عریض هیروی فروش و تفکیک مالی در `DashboardScreen.kt` با حذف `Modifier.height(IntrinsicSize.Max)` و `fillMaxHeight()` تا کارت‌ها بدون کرش و با تراز بالا در کنار هم نمایش داده شوند و هنگام باز شدن بخش جزئیات مالی، کارت هیرو بی‌مورد کشیده نشود.
+- افزودن حفاظ ایمنی در نمودارها (`MiniSparkline`، `WooAreaLineChart`، `WooDonutChart`) در برابر مقادیر غیرمحدود (`NaN`/`Infinity`) یا منفی و یکتاسازی کلید ردیف سفارش‌های اخیر در `LazyColumn` با `itemsIndexed`.
+- استخراج `DashboardContent` (داخلی، بدون تغییر در منطق یا ظاهر) برای تست رگرسیون واقعی داشبورد و افزودن تست‌های Robolectric در `DashboardRuntimeStabilityTest` برای سفارش‌های اخیر (فارسی/انگلیسی)، داشبورد پرشده، نمایشگر عریض (`640dp`)، نمایشگر کوچک (`320dp`)، مقیاس فونت بزرگ، مبالغ بسیار طولانی و حالت‌های خالی/ناقص/کش/بارگذاری/خطا.
+- افزایش شماره نسخه به `versionCode = 16` / `versionName = "1.0.15"`.
+
 ## 1.0.14 (2026-12-29)
 - بازطراحی کامل صفحه داشبورد با رویکرد «تحلیل فروش حرفه‌ای» (Premium Commerce Analytics) و پشتیبانی هماهنگ از حالت روشن (Light Mode) و تاریک (Dark Mode)، راست‌به‌چپ فارسی و چپ‌به‌راست انگلیسی.
 - ایجاد توکن‌ها و کامپوننت‌های طراحی قابل استفاده مجدد در `WooDesignTokens.kt` شامل پالت رنگی پویا (`WooAnalyticsPalette`)، فاصله‌گذاری و انحناهای استاندارد (`WooSpacing`، `WooRadius`)، سیستم انیمیشن (`WooMotion`) با احترام به تنظیم کاهش حرکت سیستم (Reduced Motion)، ارقام جدول‌بندی‌شده متحرک (`AnimatedKpiText`)، برچسب روند با آیکون جهتی (`TrendPill`)، اسپارک‌لاین (`MiniSparkline`) و نوار پیشرفت متحرک (`AnimatedProportionBar`).

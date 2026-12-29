@@ -432,11 +432,14 @@ fun MiniSparkline(
     reducedMotion: Boolean = rememberReducedMotion(),
 ) {
     if (values.size < 2) return
-    val maxVal = (values.maxOrNull() ?: 1f).coerceAtLeast(1f)
-    val minVal = (values.minOrNull() ?: 0f).coerceAtLeast(0f)
+    val safeValues = remember(values) {
+        values.map { if (it.isFinite()) it.coerceAtLeast(0f) else 0f }
+    }
+    val maxVal = (safeValues.maxOrNull() ?: 1f).coerceAtLeast(1f)
+    val minVal = (safeValues.minOrNull() ?: 0f).coerceAtLeast(0f)
     val span = (maxVal - minVal).coerceAtLeast(1f)
-    val progress = remember(values) { Animatable(if (reducedMotion) 1f else 0f) }
-    LaunchedEffect(values, reducedMotion) {
+    val progress = remember(safeValues) { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(safeValues, reducedMotion) {
         if (reducedMotion) {
             progress.snapTo(1f)
         } else {
@@ -457,8 +460,8 @@ fun MiniSparkline(
         val h = size.height
         val padY = 3.dp.toPx()
         val usableH = (h - padY * 2f).coerceAtLeast(1f)
-        val stepX = w / (values.size - 1)
-        val coords = values.mapIndexed { idx, v ->
+        val stepX = w / (safeValues.size - 1)
+        val coords = safeValues.mapIndexed { idx, v ->
             val norm = ((v - minVal) / span).coerceIn(0f, 1f)
             val targetY = padY + usableH * (1f - norm)
             val y = h - padY - (h - padY - targetY) * anim

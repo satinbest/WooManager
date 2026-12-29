@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -30,8 +31,11 @@ import com.example.core.localization.AppLanguage
 import com.example.core.localization.JalaliCalendar
 import com.example.core.localization.LocalAppStrings
 import com.example.core.localization.PersianNumbers
+import com.example.core.security.UserSettings
 import com.example.domain.model.DateRangeFilter
 import com.example.domain.model.OrderStatusHelper
+import com.example.domain.model.StoreConnection
+import com.example.ui.DashboardUiState
 import com.example.ui.WooAppViewModel
 import com.example.ui.theme.*
 import java.math.BigDecimal
@@ -48,20 +52,57 @@ fun DashboardScreen(
     onNavigateReports: () -> Unit,
     onOpenNotifications: () -> Unit = {},
 ) {
-    val strings = LocalAppStrings.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val store by viewModel.activeStore.collectAsStateWithLifecycle()
     val state by viewModel.dashboardState.collectAsStateWithLifecycle()
     val orderStatuses by viewModel.orderStatuses.collectAsStateWithLifecycle()
     val unreadNotifications by viewModel.unreadNotificationCount.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
-    val isFa = settings.language == AppLanguage.FA
-    val reducedMotion = rememberReducedMotion()
-    val palette = rememberWooAnalyticsPalette()
 
     val statusLabels = remember(orderStatuses) {
         orderStatuses.associate { OrderStatusHelper.normalizeSlug(it.slug) to it.label }
     }
+
+    DashboardContent(
+        settings = settings,
+        store = store,
+        state = state,
+        statusLabels = statusLabels,
+        unreadNotifications = unreadNotifications,
+        isOnline = isOnline,
+        onRefresh = { viewModel.loadDashboard(refresh = true) },
+        onSelectRange = { viewModel.setDashboardRange(it) },
+        onOpenOrder = onOpenOrder,
+        onNavigateOrders = onNavigateOrders,
+        onNavigateInventory = onNavigateInventory,
+        onNavigateStores = onNavigateStores,
+        onNavigateReports = onNavigateReports,
+        onOpenNotifications = onOpenNotifications,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DashboardContent(
+    settings: UserSettings,
+    store: StoreConnection?,
+    state: DashboardUiState,
+    statusLabels: Map<String, String>,
+    unreadNotifications: Int,
+    isOnline: Boolean,
+    onRefresh: () -> Unit,
+    onSelectRange: (DateRangeFilter) -> Unit,
+    onOpenOrder: (Long) -> Unit,
+    onNavigateOrders: () -> Unit,
+    onNavigateInventory: () -> Unit,
+    onNavigateStores: () -> Unit,
+    onNavigateReports: () -> Unit,
+    onOpenNotifications: () -> Unit = {},
+) {
+    val strings = LocalAppStrings.current
+    val isFa = settings.language == AppLanguage.FA
+    val reducedMotion = rememberReducedMotion()
+    val palette = rememberWooAnalyticsPalette()
     val currency = store?.currencyCode ?: "IRR"
     val toToman = settings.convertIrrToToman
     val metrics = state.metrics
@@ -125,7 +166,7 @@ fun DashboardScreen(
 
         PullToRefreshBox(
             isRefreshing = state.isRefreshing,
-            onRefresh = { viewModel.loadDashboard(refresh = true) },
+            onRefresh = onRefresh,
             modifier = Modifier.fillMaxSize(),
         ) {
             LazyColumn(
@@ -133,7 +174,8 @@ fun DashboardScreen(
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.background)
                     .widthIn(max = 1220.dp)
-                    .align(Alignment.TopCenter),
+                    .align(Alignment.TopCenter)
+                    .testTag("dashboard_list"),
                 contentPadding = PaddingValues(
                     start = WooSpacing.screenHorizontal,
                     end = WooSpacing.screenHorizontal,
@@ -154,7 +196,7 @@ fun DashboardScreen(
                         unreadNotifications = unreadNotifications,
                         onOpenNotifications = onOpenNotifications,
                         onNavigateStores = onNavigateStores,
-                        onRefresh = { viewModel.loadDashboard(refresh = true) },
+                        onRefresh = onRefresh,
                     )
                 }
 
@@ -168,7 +210,7 @@ fun DashboardScreen(
                         ) {
                             OfflineBanner(
                                 lastSyncLabel = lastSyncLabel,
-                                onRetry = { viewModel.loadDashboard(refresh = true) },
+                                onRetry = onRefresh,
                             )
                         }
                     }
@@ -179,7 +221,7 @@ fun DashboardScreen(
                             metrics = metrics,
                             isFa = isFa,
                             num = ::num,
-                            onRetry = { viewModel.loadDashboard(refresh = true) },
+                            onRetry = onRefresh,
                         )
                     }
                 }
@@ -197,7 +239,7 @@ fun DashboardScreen(
                             RangeFilterChip(
                                 label = if (isFa) range.labelFa else range.labelEn,
                                 selected = state.selectedRange == range,
-                                onClick = { viewModel.setDashboardRange(range) },
+                                onClick = { onSelectRange(range) },
                                 modifier = Modifier.testTag("dashboard_range_${range.name.lowercase()}"),
                             )
                         }
@@ -216,7 +258,7 @@ fun DashboardScreen(
                             title = if (isFa) "خطا در دریافت داده‌های داشبورد" else "Failed to load dashboard",
                             message = err.message(settings.language),
                             hint = err.hint(settings.language),
-                            onRetry = { viewModel.loadDashboard(refresh = true) },
+                            onRetry = onRefresh,
                         )
                     }
                 } else {
@@ -238,10 +280,9 @@ fun DashboardScreen(
                             val rangeLabel = if (isFa) activeRange.labelFa else activeRange.labelEn
                             if (isWide) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(IntrinsicSize.Max),
+                                    modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(WooSpacing.md),
+                                    verticalAlignment = Alignment.Top,
                                 ) {
                                     HeroRevenueCard(
                                         metrics = metrics,
@@ -250,9 +291,7 @@ fun DashboardScreen(
                                         strings = strings,
                                         money = ::money,
                                         num = ::num,
-                                        modifier = Modifier
-                                            .weight(1.12f)
-                                            .fillMaxHeight(),
+                                        modifier = Modifier.weight(1.12f),
                                     )
                                     FinancialBreakdownCard(
                                         metrics = metrics,
@@ -260,9 +299,7 @@ fun DashboardScreen(
                                         strings = strings,
                                         money = ::money,
                                         onNavigateReports = onNavigateReports,
-                                        modifier = Modifier
-                                            .weight(0.88f)
-                                            .fillMaxHeight(),
+                                        modifier = Modifier.weight(0.88f),
                                     )
                                 }
                             } else {
@@ -390,9 +427,10 @@ fun DashboardScreen(
                                 }
                                 val chartPoints = remember(metrics.salesSeries, showOrdersSeries) {
                                     metrics.salesSeries.map { bucket ->
+                                        val raw = if (showOrdersSeries) bucket.ordersCount.toFloat() else bucket.netSales.toFloat()
                                         ChartPoint(
                                             label = bucket.label,
-                                            value = if (showOrdersSeries) bucket.ordersCount.toFloat() else bucket.netSales.toFloat(),
+                                            value = if (raw.isFinite()) raw.coerceAtLeast(0f) else 0f,
                                         )
                                     }
                                 }
@@ -552,7 +590,10 @@ fun DashboardScreen(
                             }
                         }
                     } else {
-                        items(metrics.latestOrders, key = { "order_${it.id}" }) { order ->
+                        itemsIndexed(
+                            items = metrics.latestOrders,
+                            key = { idx, order -> "order_${order.id}_$idx" },
+                        ) { _, order ->
                             OrderSummaryMiniRow(
                                 order = order,
                                 isFa = isFa,

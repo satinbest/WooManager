@@ -698,8 +698,8 @@ fun WooAreaLineChart(
 ) {
     if (points.isEmpty()) return
     val reducedMotion = rememberReducedMotion()
-    val maxValue = (points.maxOfOrNull { it.value } ?: 1f).coerceAtLeast(1f)
-    val peakIndex = remember(points) { DashboardVisualMath.computePeakIndex(points.map { it.value }) }
+    val maxValue = (points.mapNotNull { it.value.takeIf(Float::isFinite) }.maxOrNull() ?: 1f).coerceAtLeast(1f)
+    val peakIndex = remember(points) { DashboardVisualMath.computePeakIndex(points.map { if (it.value.isFinite()) it.value else 0f }) }
     val progress = remember(points) { Animatable(if (reducedMotion) 1f else 0f) }
     var selectedIndex by remember(points) { mutableStateOf<Int?>(null) }
     LaunchedEffect(points, reducedMotion) {
@@ -812,7 +812,9 @@ fun WooAreaLineChart(
             val stepX = if (points.size > 1) w / (points.size - 1) else w / 2f
             val coords = points.mapIndexed { index, pt ->
                 val x = if (points.size > 1) index * stepX else w / 2f
-                val targetY = h - ((pt.value / maxValue) * h * 0.86f) - h * 0.06f
+                val safeVal = if (pt.value.isFinite()) pt.value.coerceAtLeast(0f) else 0f
+                val norm = (safeVal / maxValue).coerceIn(0f, 1f)
+                val targetY = h - (norm * h * 0.86f) - h * 0.06f
                 val y = h - (h - targetY) * anim
                 Offset(x, y)
             }
@@ -975,9 +977,9 @@ fun WooDonutChart(
     numberFormatter: (Int) -> String = { it.toString() },
     interactive: Boolean = true,
 ) {
-    val activeSegments = remember(segments) { segments.filter { it.value > 0f } }
+    val activeSegments = remember(segments) { segments.filter { it.value.isFinite() && it.value > 0f } }
     val total = remember(activeSegments) {
-        activeSegments.sumOf { it.value.toDouble() }.toFloat().coerceAtLeast(1f)
+        activeSegments.sumOf { it.value.toDouble() }.toFloat().takeIf { it.isFinite() }?.coerceAtLeast(1f) ?: 1f
     }
     val reducedMotion = rememberReducedMotion()
     val progress = remember(activeSegments) { Animatable(if (reducedMotion) 1f else 0f) }
