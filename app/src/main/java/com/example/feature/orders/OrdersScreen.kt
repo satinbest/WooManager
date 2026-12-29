@@ -1,6 +1,10 @@
 package com.example.feature.orders
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -38,6 +42,7 @@ import com.example.core.localization.AppLanguage
 import com.example.core.localization.JalaliCalendar
 import com.example.core.localization.LocalAppStrings
 import com.example.core.localization.PersianNumbers
+import com.example.domain.model.BatchOrderStatusResult
 import com.example.domain.model.Order
 import com.example.domain.model.OrderNote
 import com.example.domain.model.OrderStatusHelper
@@ -69,21 +74,139 @@ fun OrdersScreen(
     val scope = rememberCoroutineScope()
     var showCreateDialog by remember { mutableStateOf(false) }
     var invoiceTargetOrder by remember { mutableStateOf<Order?>(null) }
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedOrderIds by remember { mutableStateOf(setOf<Long>()) }
+    var showBulkStatusDialog by remember { mutableStateOf(false) }
+    var showBulkPdfDialog by remember { mutableStateOf(false) }
+    var isApplyingBulkStatus by remember { mutableStateOf(false) }
+    var lastBulkTargetStatus by remember { mutableStateOf("processing") }
+    var bulkStatusFailureReport by remember { mutableStateOf<BatchOrderStatusResult?>(null) }
+
+    LaunchedEffect(store?.id) {
+        isSelectionMode = false
+        selectedOrderIds = emptySet()
+        showBulkStatusDialog = false
+        showBulkPdfDialog = false
+        bulkStatusFailureReport = null
+    }
+
+    val selectedOrders = remember(state.items, selectedOrderIds) {
+        state.items.filter { it.id in selectedOrderIds }
+    }
+
+    val toggleOrderSelection: (Long) -> Unit = { id ->
+        val next = if (id in selectedOrderIds) selectedOrderIds - id else selectedOrderIds + id
+        selectedOrderIds = next
+        if (next.isEmpty()) {
+            isSelectionMode = false
+        } else {
+            isSelectionMode = true
+        }
+    }
+
+    val exitSelectionMode: () -> Unit = {
+        isSelectionMode = false
+        selectedOrderIds = emptySet()
+    }
+
+    BackHandler(enabled = isSelectionMode) {
+        exitSelectionMode()
+    }
 
     val zoneId = remember(store?.timezone) {
         runCatching { ZoneId.of(store?.timezone ?: "UTC") }.getOrDefault(ZoneId.systemDefault())
     }
     val ordersListState = rememberLazyListState()
+    val fontScale = LocalDensity.current.fontScale
 
     Scaffold(
         floatingActionButton = {
-            if (isOnline && store?.canWrite != false) {
+            if (!isSelectionMode && isOnline && store?.canWrite != false) {
                 ExtendedFloatingActionButton(
                     onClick = { showCreateDialog = true },
                     icon = { Icon(Icons.Outlined.Add, contentDescription = null) },
                     text = { SingleLineLabel(if (isFa) "سفارش جدید" else "New Order") },
                     modifier = Modifier.testTag("create_order_fab"),
                 )
+            }
+        },
+        bottomBar = {
+            if (isSelectionMode && selectedOrders.isNotEmpty()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 4.dp,
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        val stackActions = shouldStackRow(maxWidth, fontScale, 320f)
+                        val canBulkStatus = isOnline && store?.canWrite != false && !isApplyingBulkStatus
+                        if (stackActions) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { showBulkStatusDialog = true },
+                                    enabled = canBulkStatus,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("orders_bulk_status_button"),
+                                ) {
+                                    Icon(Icons.Outlined.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    SingleLineLabel(if (isFa) "تغییر وضعیت" else "Status")
+                                }
+                                OutlinedButton(
+                                    onClick = { showBulkPdfDialog = true },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("orders_bulk_pdf_button"),
+                                ) {
+                                    Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    SingleLineLabel(if (isFa) "PDF / برچسب" else "PDF / Labels")
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 720.dp)
+                                    .align(Alignment.Center),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Button(
+                                    onClick = { showBulkStatusDialog = true },
+                                    enabled = canBulkStatus,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("orders_bulk_status_button"),
+                                ) {
+                                    Icon(Icons.Outlined.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    SingleLineLabel(if (isFa) "تغییر وضعیت" else "Status")
+                                }
+                                OutlinedButton(
+                                    onClick = { showBulkPdfDialog = true },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("orders_bulk_pdf_button"),
+                                ) {
+                                    Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    SingleLineLabel(if (isFa) "PDF / برچسب" else "PDF / Labels")
+                                }
+                            }
+                        }
+                    }
+                }
             }
         },
         containerColor = MaterialTheme.colorScheme.background,
@@ -107,33 +230,104 @@ fun OrdersScreen(
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = strings.navOrders,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (state.totalItems > 0) {
-                                Text(
-                                    text = PersianNumbers.formatDigits("${state.totalItems}", isFa),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    val nextDir = if (state.sortDir == "desc") "asc" else "desc"
-                                    viewModel.updateOrderFilter(sortDir = nextDir)
-                                },
-                                modifier = Modifier.testTag("orders_sort_button"),
+                    if (isSelectionMode) {
+                        val allLoadedSelected = state.items.isNotEmpty() && state.items.all { it.id in selectedOrderIds }
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Icon(Icons.Outlined.SwapVert, contentDescription = if (isFa) "مرتب‌سازی" else "Sort")
+                                IconButton(
+                                    onClick = exitSelectionMode,
+                                    modifier = Modifier.testTag("orders_exit_selection_button"),
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Close,
+                                        contentDescription = if (isFa) "لغو انتخاب" else "Cancel selection",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                }
+                                Text(
+                                    text = if (isFa) {
+                                        "${PersianNumbers.formatDigits(selectedOrders.size.toString(), true)} سفارش انتخاب شد"
+                                    } else {
+                                        "${selectedOrders.size} selected"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    onClick = {
+                                        selectedOrderIds = if (allLoadedSelected) {
+                                            emptySet()
+                                        } else {
+                                            state.items.map { it.id }.toSet()
+                                        }
+                                        if (selectedOrderIds.isEmpty()) isSelectionMode = false
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("orders_select_all_button"),
+                                ) {
+                                    SingleLineLabel(
+                                        if (allLoadedSelected) {
+                                            if (isFa) "پاک کردن" else "Clear"
+                                        } else {
+                                            if (isFa) "انتخاب همه" else "Select All"
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = strings.navOrders,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (state.totalItems > 0) {
+                                    Text(
+                                        text = PersianNumbers.formatDigits("${state.totalItems}", isFa),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        isSelectionMode = true
+                                    },
+                                    modifier = Modifier.testTag("orders_multiselect_toggle"),
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Checklist,
+                                        contentDescription = if (isFa) "انتخاب چندتایی" else "Multi-select",
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val nextDir = if (state.sortDir == "desc") "asc" else "desc"
+                                        viewModel.updateOrderFilter(sortDir = nextDir)
+                                    },
+                                    modifier = Modifier.testTag("orders_sort_button"),
+                                ) {
+                                    Icon(Icons.Outlined.SwapVert, contentDescription = if (isFa) "مرتب‌سازی" else "Sort")
+                                }
                             }
                         }
                     }
@@ -250,6 +444,9 @@ fun OrdersScreen(
                                             calendarType = settings.calendarType,
                                             zoneId = zoneId,
                                             customStatusLabel = statusLabels[OrderStatusHelper.normalizeSlug(order.status)],
+                                            isSelectionMode = isSelectionMode,
+                                            isSelected = order.id in selectedOrderIds,
+                                            onToggleSelect = { toggleOrderSelection(order.id) },
                                             onOpenOrder = { onOpenOrder(order.id) },
                                             onOpenInvoice = { invoiceTargetOrder = order },
                                         )
@@ -269,6 +466,9 @@ fun OrdersScreen(
                                                         calendarType = settings.calendarType,
                                                         zoneId = zoneId,
                                                         customStatusLabel = statusLabels[OrderStatusHelper.normalizeSlug(order.status)],
+                                                        isSelectionMode = isSelectionMode,
+                                                        isSelected = order.id in selectedOrderIds,
+                                                        onToggleSelect = { toggleOrderSelection(order.id) },
                                                         onOpenOrder = { onOpenOrder(order.id) },
                                                         onOpenInvoice = { invoiceTargetOrder = order },
                                                     )
@@ -351,9 +551,101 @@ fun OrdersScreen(
             onDismiss = { invoiceTargetOrder = null },
         )
     }
+
+    if (showBulkStatusDialog && selectedOrders.isNotEmpty()) {
+        BulkStatusConfirmDialog(
+            selectedOrders = selectedOrders,
+            orderStatuses = orderStatuses,
+            isFa = isFa,
+            isApplying = isApplyingBulkStatus,
+            onDismiss = { showBulkStatusDialog = false },
+            onConfirm = { newStatus ->
+                lastBulkTargetStatus = newStatus
+                isApplyingBulkStatus = true
+                viewModel.bulkUpdateOrderStatus(selectedOrders, newStatus) { res ->
+                    isApplyingBulkStatus = false
+                    showBulkStatusDialog = false
+                    when (res) {
+                        is AppResult.Success -> {
+                            val report = res.data
+                            if (report.failures.isEmpty()) {
+                                val ok = PersianNumbers.formatDigits(report.succeededCount.toString(), isFa)
+                                viewModel.emitMessage(
+                                    if (isFa) "وضعیت $ok سفارش با موفقیت تغییر کرد."
+                                    else "Updated status for $ok order(s)."
+                                )
+                                exitSelectionMode()
+                            } else {
+                                selectedOrderIds = report.failures.map { it.orderId }.toSet()
+                                isSelectionMode = selectedOrderIds.isNotEmpty()
+                                bulkStatusFailureReport = report
+                            }
+                        }
+                        is AppResult.Error -> Unit
+                    }
+                }
+            },
+        )
+    }
+
+    bulkStatusFailureReport?.let { report ->
+        val targetLabel = orderStatusStyle(
+            lastBulkTargetStatus,
+            isFa,
+            statusLabels[OrderStatusHelper.normalizeSlug(lastBulkTargetStatus)],
+        ).first
+        BatchOrderStatusFailureDialog(
+            report = report,
+            targetStatusLabel = targetLabel,
+            isFa = isFa,
+            isRetrying = isApplyingBulkStatus,
+            onRetryFailed = {
+                val failedIds = report.failures.map { it.orderId }.toSet()
+                val retryOrders = state.items.filter { it.id in failedIds }
+                if (retryOrders.isEmpty()) {
+                    bulkStatusFailureReport = null
+                    exitSelectionMode()
+                } else {
+                    isApplyingBulkStatus = true
+                    viewModel.bulkUpdateOrderStatus(retryOrders, lastBulkTargetStatus) { res ->
+                        isApplyingBulkStatus = false
+                        when (res) {
+                            is AppResult.Success -> {
+                                val next = res.data
+                                if (next.failures.isEmpty()) {
+                                    bulkStatusFailureReport = null
+                                    val ok = PersianNumbers.formatDigits(next.succeededCount.toString(), isFa)
+                                    viewModel.emitMessage(
+                                        if (isFa) "وضعیت $ok سفارش ناموفق نیز با موفقیت تغییر کرد."
+                                        else "Retried $ok order(s) successfully."
+                                    )
+                                    exitSelectionMode()
+                                } else {
+                                    selectedOrderIds = next.failures.map { it.orderId }.toSet()
+                                    bulkStatusFailureReport = next
+                                }
+                            }
+                            is AppResult.Error -> Unit
+                        }
+                    }
+                }
+            },
+            onDismiss = { bulkStatusFailureReport = null },
+        )
+    }
+
+    if (showBulkPdfDialog && selectedOrders.isNotEmpty()) {
+        BulkOrdersPdfDialog(
+            orders = selectedOrders,
+            store = store,
+            statusLabels = statusLabels,
+            viewModel = viewModel,
+            onDismiss = { showBulkPdfDialog = false },
+        )
+    }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun OrderListCard(
     order: Order,
@@ -364,6 +656,9 @@ private fun OrderListCard(
     calendarType: com.example.core.localization.CalendarType,
     zoneId: ZoneId,
     customStatusLabel: String?,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    onToggleSelect: () -> Unit,
     onOpenOrder: () -> Unit,
     onOpenInvoice: () -> Unit,
 ) {
@@ -374,9 +669,28 @@ private fun OrderListCard(
         convertIrrToToman,
         language,
     )
-    WooCard(
-        onClick = onOpenOrder,
-        modifier = Modifier.testTag("order_card_${order.id}"),
+    val border = if (isSelected) {
+        BorderStroke(1.8.dp, MaterialTheme.colorScheme.primary)
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+    }
+    val containerColor = if (isSelected) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = containerColor,
+        border = border,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .combinedClickable(
+                onClick = { if (isSelectionMode) onToggleSelect() else onOpenOrder() },
+                onLongClick = { onToggleSelect() },
+            )
+            .testTag("order_card_${order.id}"),
     ) {
         BoxWithConstraints(
             modifier = Modifier
@@ -390,6 +704,13 @@ private fun OrderListCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (isSelectionMode) {
+                        Checkbox(
+                            checked = isSelected,
+                            onCheckedChange = null,
+                            modifier = Modifier.testTag("order_checkbox_${order.id}"),
+                        )
+                    }
                     Text(
                         text = "#${PersianNumbers.formatDigits(order.number, isFa)}",
                         style = MaterialTheme.typography.titleMedium,
@@ -472,16 +793,18 @@ private fun OrderListCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    IconButton(
-                        onClick = onOpenInvoice,
-                        modifier = Modifier.testTag("order_card_invoice_${order.id}"),
-                    ) {
-                        Icon(
-                            Icons.Outlined.ReceiptLong,
-                            contentDescription = if (isFa) "صدور فاکتور PDF" else "Invoice PDF",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp),
-                        )
+                    if (!isSelectionMode) {
+                        IconButton(
+                            onClick = onOpenInvoice,
+                            modifier = Modifier.testTag("order_card_invoice_${order.id}"),
+                        ) {
+                            Icon(
+                                Icons.Outlined.ReceiptLong,
+                                contentDescription = if (isFa) "صدور فاکتور PDF" else "Invoice PDF",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
                 }
             }

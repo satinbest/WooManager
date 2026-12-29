@@ -274,7 +274,47 @@ object InvoicePdfGenerator {
         return outputFile
     }
 
-    private fun loadFont(context: Context, resId: Int, fallbackStyle: Int): Typeface {
+    fun generateCombinedPdfFile(
+        context: Context,
+        invoices: List<InvoiceData>,
+        fileName: String = "Invoices-${System.currentTimeMillis()}.pdf",
+    ): File {
+        require(invoices.isNotEmpty()) { "At least one invoice is required" }
+        val dir = File(context.cacheDir, "invoices").apply { mkdirs() }
+        dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(25)?.forEach {
+            runCatching { it.delete() }
+        }
+        val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").let {
+            if (it.lowercase().endsWith(".pdf")) it else "$it.pdf"
+        }
+        val outputFile = File(dir, safeName)
+
+        val regularTf = loadFont(context, R.font.vazirmatn_regular, Typeface.NORMAL)
+        val mediumTf = loadFont(context, R.font.vazirmatn_medium, Typeface.NORMAL)
+        val boldTf = loadFont(context, R.font.vazirmatn_bold, Typeface.BOLD)
+
+        val doc = PdfDocument()
+        try {
+            var nextPageNumber = 1
+            invoices.forEach { invoiceData ->
+                val renderer = InvoiceCanvasRenderer(
+                    data = invoiceData,
+                    regularTf = regularTf,
+                    mediumTf = mediumTf,
+                    boldTf = boldTf,
+                )
+                nextPageNumber = renderer.renderAllPages(doc, startPageNumber = nextPageNumber) + 1
+            }
+            FileOutputStream(outputFile).use { out ->
+                doc.writeTo(out)
+            }
+        } finally {
+            doc.close()
+        }
+        return outputFile
+    }
+
+    internal fun loadFont(context: Context, resId: Int, fallbackStyle: Int): Typeface {
         return runCatching {
             ResourcesCompat.getFont(context, resId)
         }.getOrNull() ?: Typeface.defaultFromStyle(fallbackStyle)
@@ -355,7 +395,7 @@ object InvoicePdfGenerator {
             canvas.restore()
         }
 
-        fun renderAllPages(doc: PdfDocument) {
+        fun renderAllPages(doc: PdfDocument, startPageNumber: Int = 1): Int {
             // Column widths (sum = CONTENT_WIDTH = 531f)
             val colIndexW = 34f
             val colQtyW = 46f
@@ -367,7 +407,7 @@ object InvoicePdfGenerator {
             val maxContentY = PAGE_HEIGHT - MARGIN - footerReservedH
 
             val pagesList = mutableListOf<PdfDocument.Page>()
-            var pageNumber = 1
+            var pageNumber = startPageNumber
             var page = startNewPage(doc, pageNumber)
             pagesList.add(page)
             var canvas = page.canvas
@@ -499,9 +539,8 @@ object InvoicePdfGenerator {
             // So draw the clean footer on every page right before starting the next page!
             drawFooter(canvas, pageNumber, isLastPage = true)
             doc.finishPage(page)
-
-            // Properly close earlier pages — actually we must finish each page BEFORE starting next!
-            // Let's double check: we should finish the previous page inside startNextPage helper.
+            activePage = null
+            return pageNumber
         }
 
         private var activePage: PdfDocument.Page? = null

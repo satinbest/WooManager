@@ -41,6 +41,11 @@ interface WooCommerceApi {
         @Query("force") force: Boolean = true,
     ): Response<OrderDto>
 
+    @POST("orders/batch")
+    suspend fun batchUpdateOrders(
+        @Body payload: Map<String, @JvmSuppressWildcards Any?>,
+    ): Response<Map<String, @JvmSuppressWildcards Any?>>
+
     @GET("orders/{id}/notes")
     suspend fun getOrderNotes(@Path("id") orderId: Long): Response<List<OrderNoteDto>>
 

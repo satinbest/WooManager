@@ -465,3 +465,24 @@ data class BatchStockUpdateResult(
     val isPartialSuccess: Boolean get() = succeededCount > 0 && failedCount > 0
     val isTotalFailure: Boolean get() = requestedCount > 0 && succeededCount == 0 && failedCount > 0
 }
+
+data class OrderBatchFailure(
+    val orderId: Long,
+    val orderNumber: String = "",
+    val reason: String,
+    val httpCode: Int? = null,
+)
+
+data class BatchOrderStatusResult(
+    val requestedCount: Int,
+    val succeededOrderIds: Set<Long> = emptySet(),
+    val updatedOrders: List<Order> = emptyList(),
+    val failures: List<OrderBatchFailure> = emptyList(),
+    val chunksAttempted: Int = 0,
+    val chunksFailed: Int = 0,
+) {
+    val succeededCount: Int get() = succeededOrderIds.size
+    val failedCount: Int get() = failures.size
+    val isFullSuccess: Boolean get() = failedCount == 0 && succeededCount == requestedCount
+    val isPartialSuccess: Boolean get() = succeededCount > 0 && failedCount > 0
+}

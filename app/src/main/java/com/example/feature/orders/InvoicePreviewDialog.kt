@@ -698,13 +698,18 @@ fun InvoicePreviewDialog(
     }
 }
 
-private fun renderPdfPages(pdfFile: File): List<Bitmap> {
+internal fun renderPdfPages(pdfFile: File, maxPreviewPages: Int = 8): List<Bitmap> =
+    renderPdfPagesWithCount(pdfFile, maxPreviewPages).first
+
+internal fun renderPdfPagesWithCount(pdfFile: File, maxPreviewPages: Int = 12): Pair<List<Bitmap>, Int> {
     val result = mutableListOf<Bitmap>()
-    val pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY) ?: return result
+    var totalPages = 0
+    val pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY) ?: return result to 0
     pfd.use { descriptor ->
         PdfRenderer(descriptor).use { renderer ->
-            val maxPages = renderer.pageCount.coerceAtMost(8)
-            for (i in 0 until maxPages) {
+            totalPages = renderer.pageCount
+            val limit = totalPages.coerceAtMost(maxPreviewPages)
+            for (i in 0 until limit) {
                 renderer.openPage(i).use { page ->
                     val targetWidth = 1080
                     val scale = targetWidth.toFloat() / page.width.coerceAtLeast(1)
@@ -717,5 +722,5 @@ private fun renderPdfPages(pdfFile: File): List<Bitmap> {
             }
         }
     }
-    return result
+    return result to totalPages
 }

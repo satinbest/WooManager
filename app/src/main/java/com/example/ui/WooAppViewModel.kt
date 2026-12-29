@@ -830,6 +830,49 @@ class WooAppViewModel(
         }
     }
 
+    fun bulkUpdateOrderStatus(
+        orders: List<Order>,
+        newStatus: String,
+        onDone: (AppResult<BatchOrderStatusResult>) -> Unit,
+    ) {
+        val store = activeStore.value ?: return
+        val normalizedStatus = OrderStatusHelper.normalizeSlug(newStatus)
+        viewModelScope.launch {
+            when (
+                val res = container.repository.batchUpdateOrderStatus(
+                    store = store,
+                    orders = orders,
+                    newStatus = normalizedStatus,
+                    language = settings.value.language,
+                )
+            ) {
+                is AppResult.Success -> {
+                    val result = res.data
+                    if (result.succeededOrderIds.isNotEmpty()) {
+                        val updatedById = result.updatedOrders.associateBy { it.id }
+                        _ordersState.update { st ->
+                            st.copy(
+                                items = st.items.map { existing ->
+                                    if (existing.id in result.succeededOrderIds) {
+                                        updatedById[existing.id] ?: existing.copy(status = normalizedStatus)
+                                    } else {
+                                        existing
+                                    }
+                                }
+                            )
+                        }
+                        loadDashboard(refresh = false)
+                    }
+                    onDone(res)
+                }
+                is AppResult.Error -> {
+                    emitMessage(res.error.message(settings.value.language))
+                    onDone(res)
+                }
+            }
+        }
+    }
+
     fun updateOrderTrackingCode(
         orderId: Long,
         trackingCode: String,

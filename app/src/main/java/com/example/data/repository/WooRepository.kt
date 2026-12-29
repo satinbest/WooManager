@@ -804,6 +804,128 @@ class WooRepository(
         }
     }
 
+    suspend fun batchUpdateOrderStatus(
+        store: StoreConnection,
+        orders: List<Order>,
+        newStatus: String,
+        language: AppLanguage = AppLanguage.FA,
+        apiOverride: WooCommerceApi? = null,
+        onlineOverride: Boolean? = null,
+    ): AppResult<BatchOrderStatusResult> = withContext(Dispatchers.IO) {
+        val online = onlineOverride ?: networkMonitor.isOnlineNow()
+        if (!online) return@withContext AppResult.Error(AppError.OfflineBlocked())
+        if (orders.isEmpty()) {
+            return@withContext AppResult.Success(BatchOrderStatusResult(requestedCount = 0))
+        }
+
+        val api = apiOverride ?: apiFor(store)
+        val normalizedStatus = OrderStatusHelper.normalizeSlug(newStatus)
+        val succeededOrderIds = linkedSetOf<Long>()
+        val updatedOrders = mutableListOf<Order>()
+        val cachedDtos = mutableListOf<OrderDto>()
+        val failures = mutableListOf<OrderBatchFailure>()
+        var chunksAttempted = 0
+        var chunksFailed = 0
+
+        fun parseJsonId(raw: Any?): Long? = when (raw) {
+            is Number -> raw.toLong()
+            is String -> raw.toLongOrNull()
+            else -> null
+        }
+
+        for (chunk in orders.chunked(BATCH_CHUNK_SIZE)) {
+            chunksAttempted++
+            val payload = mapOf<String, Any?>(
+                "update" to chunk.map { order ->
+                    mapOf(
+                        "id" to order.id,
+                        "status" to normalizedStatus,
+                    )
+                }
+            )
+            when (val res = safeWriteCall { api.batchUpdateOrders(payload) }) {
+                is AppResult.Error -> {
+                    chunksFailed++
+                    val reason = res.error.message(language)
+                    chunk.forEach { order ->
+                        failures += OrderBatchFailure(
+                            orderId = order.id,
+                            orderNumber = order.number.ifBlank { order.id.toString() },
+                            reason = reason,
+                            httpCode = res.error.httpCode,
+                        )
+                    }
+                }
+                is AppResult.Success -> {
+                    val rawList = res.data["update"] as? List<*>
+                    if (rawList.isNullOrEmpty()) {
+                        chunk.forEach { order ->
+                            succeededOrderIds += order.id
+                            updatedOrders += order.copy(status = normalizedStatus)
+                        }
+                        continue
+                    }
+                    val chunkById = chunk.associateBy { it.id }
+                    val seenIds = mutableSetOf<Long>()
+                    rawList.forEachIndexed { idx, rawEntry ->
+                        val entry = rawEntry as? Map<*, *> ?: return@forEachIndexed
+                        val entryId = parseJsonId(entry["id"])
+                        val matchedOrder = (entryId?.let { chunkById[it] }) ?: chunk.getOrNull(idx) ?: return@forEachIndexed
+                        seenIds += matchedOrder.id
+                        val errorObj = entry["error"] as? Map<*, *>
+                        if (errorObj != null && errorObj.isNotEmpty()) {
+                            val errMsg = (errorObj["message"] as? String)?.takeIf { it.isNotBlank() }
+                                ?: (errorObj["code"] as? String)?.takeIf { it.isNotBlank() }
+                                ?: if (language == AppLanguage.FA) "خطای نامشخص از سرور" else "Unknown server error"
+                            failures += OrderBatchFailure(
+                                orderId = matchedOrder.id,
+                                orderNumber = matchedOrder.number.ifBlank { matchedOrder.id.toString() },
+                                reason = errMsg,
+                                httpCode = (errorObj["data"] as? Map<*, *>)?.get("status")?.let { parseJsonId(it)?.toInt() },
+                            )
+                        } else {
+                            succeededOrderIds += matchedOrder.id
+                            val parsedDto = runCatching { orderAdapter.fromJsonValue(entry) }.getOrNull()
+                                ?.takeIf { it.id > 0L && (!it.number.isNullOrBlank() || !it.total.isNullOrBlank()) }
+                            if (parsedDto != null) {
+                                cachedDtos += parsedDto
+                                updatedOrders += parsedDto.toDomain()
+                            } else {
+                                updatedOrders += matchedOrder.copy(status = normalizedStatus)
+                            }
+                        }
+                    }
+                    chunk.filter { it.id !in seenIds }.forEach { missing ->
+                        failures += OrderBatchFailure(
+                            orderId = missing.id,
+                            orderNumber = missing.number.ifBlank { missing.id.toString() },
+                            reason = if (language == AppLanguage.FA) {
+                                "تأییدیه‌ای برای این سفارش از سرور دریافت نشد."
+                            } else {
+                                "No update confirmation returned by server."
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        if (cachedDtos.isNotEmpty()) {
+            cacheOrders(store.id, cachedDtos)
+        }
+
+        AppResult.Success(
+            BatchOrderStatusResult(
+                requestedCount = orders.size,
+                succeededOrderIds = succeededOrderIds,
+                updatedOrders = updatedOrders,
+                failures = failures,
+                chunksAttempted = chunksAttempted,
+                chunksFailed = chunksFailed,
+            )
+        )
+    }
+
     suspend fun updateOrderTrackingCode(
         store: StoreConnection,
         orderId: Long,
