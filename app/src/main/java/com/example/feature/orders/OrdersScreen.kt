@@ -41,6 +41,7 @@ import com.example.core.localization.PersianNumbers
 import com.example.domain.model.Order
 import com.example.domain.model.OrderNote
 import com.example.domain.model.OrderStatusHelper
+import com.example.domain.usecase.OrderTrackingHelper
 import com.example.ui.WooAppViewModel
 import com.example.ui.theme.CrimsonError
 import com.example.ui.theme.StatusCompleted
@@ -572,9 +573,21 @@ fun OrderDetailScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showRefundDialog by remember { mutableStateOf(false) }
     var showInvoiceDialog by remember { mutableStateOf(false) }
+    var trackingInput by remember { mutableStateOf("") }
+    var isSavingTracking by remember { mutableStateOf(false) }
+    var showTrackingNoteConfirm by remember { mutableStateOf(false) }
+    var pendingNoteTrackingCode by remember { mutableStateOf("") }
+    var showTrackingSmsDialog by remember { mutableStateOf(false) }
 
     val zoneId = remember(store?.timezone) {
         runCatching { ZoneId.of(store?.timezone ?: "UTC") }.getOrDefault(ZoneId.systemDefault())
+    }
+
+    LaunchedEffect(order?.id, order?.trackingCode) {
+        val loaded = order
+        if (loaded != null) {
+            trackingInput = loaded.trackingCode
+        }
     }
 
     LaunchedEffect(orderId, store?.id, retryToken) {
@@ -582,6 +595,11 @@ fun OrderDetailScreen(
         loadError = null
         // Reset displayed order when switching store or orderId so stale data never leaks.
         order = null
+        trackingInput = ""
+        isSavingTracking = false
+        showTrackingNoteConfirm = false
+        pendingNoteTrackingCode = ""
+        showTrackingSmsDialog = false
         isFromCache = false
         notes = emptyList()
         isLoading = true
@@ -590,6 +608,7 @@ fun OrderDetailScreen(
         val cached = viewModel.container.repository.getCachedOrder(active.id, orderId)
         if (cached != null) {
             order = cached
+            trackingInput = cached.trackingCode
             isFromCache = true
             isLoading = false
         }
@@ -807,6 +826,62 @@ fun OrderDetailScreen(
                                     onOpenRefund = { showRefundDialog = true },
                                 )
                                 OrderDetailCustomerCard(o = o, isFa = isFa)
+                                OrderDetailTrackingCard(
+                                    o = o,
+                                    isFa = isFa,
+                                    isOnline = isOnline,
+                                    canWrite = store?.canWrite != false,
+                                    trackingInput = trackingInput,
+                                    onTrackingInputChange = { trackingInput = it },
+                                    isSaving = isSavingTracking,
+                                    onSaveTracking = {
+                                        val normalized = OrderTrackingHelper.normalizeCode(trackingInput)
+                                        if (normalized.isBlank()) {
+                                            viewModel.emitMessage(
+                                                if (isFa) "کد رهگیری پستی را وارد کنید."
+                                                else "Enter a postal tracking code."
+                                            )
+                                            return@OrderDetailTrackingCard
+                                        }
+                                        isSavingTracking = true
+                                        viewModel.updateOrderTrackingCode(
+                                            orderId = o.id,
+                                            trackingCode = normalized,
+                                            existingMetaId = o.trackingMetaId,
+                                        ) { updated ->
+                                            isSavingTracking = false
+                                            if (updated != null) {
+                                                order = updated
+                                                val savedCode = updated.trackingCode.ifBlank { normalized }
+                                                trackingInput = savedCode
+                                                pendingNoteTrackingCode = savedCode
+                                                showTrackingNoteConfirm = true
+                                            }
+                                        }
+                                    },
+                                    onAddAsCustomerNote = {
+                                        val code = o.trackingCode.ifBlank { OrderTrackingHelper.normalizeCode(trackingInput) }
+                                        if (code.isNotBlank()) {
+                                            pendingNoteTrackingCode = code
+                                            showTrackingNoteConfirm = true
+                                        }
+                                    },
+                                    onOpenSmsDialog = {
+                                        if (o.billing.phone.isBlank()) {
+                                            viewModel.emitMessage(
+                                                if (isFa) "شماره تماس مشتری ثبت نشده است."
+                                                else "No customer phone number on file."
+                                            )
+                                        } else {
+                                            showTrackingSmsDialog = true
+                                        }
+                                    },
+                                    onCopyTracking = { code ->
+                                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                        cm.setPrimaryClip(android.content.ClipData.newPlainText("tracking_code", code))
+                                        viewModel.emitMessage(if (isFa) "کد رهگیری کپی شد." else "Tracking code copied.")
+                                    },
+                                )
                             }
                             Column(
                                 modifier = Modifier.weight(1f),
@@ -868,6 +943,64 @@ fun OrderDetailScreen(
                         )
                     }
                     item { OrderDetailCustomerCard(o = o, isFa = isFa) }
+                    item {
+                        OrderDetailTrackingCard(
+                            o = o,
+                            isFa = isFa,
+                            isOnline = isOnline,
+                            canWrite = store?.canWrite != false,
+                            trackingInput = trackingInput,
+                            onTrackingInputChange = { trackingInput = it },
+                            isSaving = isSavingTracking,
+                            onSaveTracking = {
+                                val normalized = OrderTrackingHelper.normalizeCode(trackingInput)
+                                if (normalized.isBlank()) {
+                                    viewModel.emitMessage(
+                                        if (isFa) "کد رهگیری پستی را وارد کنید."
+                                        else "Enter a postal tracking code."
+                                    )
+                                    return@OrderDetailTrackingCard
+                                }
+                                isSavingTracking = true
+                                viewModel.updateOrderTrackingCode(
+                                    orderId = o.id,
+                                    trackingCode = normalized,
+                                    existingMetaId = o.trackingMetaId,
+                                ) { updated ->
+                                    isSavingTracking = false
+                                    if (updated != null) {
+                                        order = updated
+                                        val savedCode = updated.trackingCode.ifBlank { normalized }
+                                        trackingInput = savedCode
+                                        pendingNoteTrackingCode = savedCode
+                                        showTrackingNoteConfirm = true
+                                    }
+                                }
+                            },
+                            onAddAsCustomerNote = {
+                                val code = o.trackingCode.ifBlank { OrderTrackingHelper.normalizeCode(trackingInput) }
+                                if (code.isNotBlank()) {
+                                    pendingNoteTrackingCode = code
+                                    showTrackingNoteConfirm = true
+                                }
+                            },
+                            onOpenSmsDialog = {
+                                if (o.billing.phone.isBlank()) {
+                                    viewModel.emitMessage(
+                                        if (isFa) "شماره تماس مشتری ثبت نشده است."
+                                        else "No customer phone number on file."
+                                    )
+                                } else {
+                                    showTrackingSmsDialog = true
+                                }
+                            },
+                            onCopyTracking = { code ->
+                                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("tracking_code", code))
+                                viewModel.emitMessage(if (isFa) "کد رهگیری کپی شد." else "Tracking code copied.")
+                            },
+                        )
+                    }
                     item { OrderDetailLineItemsCard(o = o, isFa = isFa, money = ::money) }
                     item { OrderDetailTotalsCard(o = o, isFa = isFa, strings = strings, money = ::money) }
                     item {
@@ -950,6 +1083,72 @@ fun OrderDetailScreen(
             customStatusLabel = statusLabels[OrderStatusHelper.normalizeSlug(order!!.status)],
             viewModel = viewModel,
             onDismiss = { showInvoiceDialog = false },
+        )
+    }
+
+    if (showTrackingNoteConfirm && order != null && store != null && pendingNoteTrackingCode.isNotBlank()) {
+        val currentOrder = order!!
+        val notePreview = OrderTrackingHelper.formatCustomerNote(pendingNoteTrackingCode, isFa)
+        ConfirmTrackingNoteDialog(
+            notePreview = notePreview,
+            isFa = isFa,
+            hasPhone = currentOrder.billing.phone.isNotBlank(),
+            onDismiss = {
+                showTrackingNoteConfirm = false
+            },
+            onConfirm = {
+                val active = store ?: return@ConfirmTrackingNoteDialog
+                showTrackingNoteConfirm = false
+                scope.launch {
+                    when (
+                        val res = viewModel.container.repository.addOrderNote(
+                            store = active,
+                            orderId = currentOrder.id,
+                            note = notePreview,
+                            customerNote = true,
+                        )
+                    ) {
+                        is AppResult.Success -> {
+                            notes = listOf(res.data) + notes
+                            viewModel.emitMessage(
+                                if (isFa) "کد رهگیری به عنوان یادداشت مشتری ثبت شد."
+                                else "Tracking code added as a customer note."
+                            )
+                        }
+                        is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
+                    }
+                }
+            },
+            onSendSmsAfter = {
+                showTrackingNoteConfirm = false
+                showTrackingSmsDialog = true
+            },
+        )
+    }
+
+    if (showTrackingSmsDialog && order != null) {
+        val currentOrder = order!!
+        val activeCode = currentOrder.trackingCode.ifBlank { OrderTrackingHelper.normalizeCode(trackingInput) }
+        TrackingSmsDialog(
+            order = currentOrder,
+            storeName = store?.name.orEmpty(),
+            trackingCode = activeCode,
+            initialTemplate = settings.trackingSmsTemplate,
+            isFa = isFa,
+            onDismiss = { showTrackingSmsDialog = false },
+            onLaunchSms = { template, renderedBody, saveTemplate ->
+                if (saveTemplate) {
+                    viewModel.updateTrackingSmsTemplate(template)
+                }
+                showTrackingSmsDialog = false
+                val launched = ExternalActions.sendSms(context, currentOrder.billing.phone, renderedBody)
+                if (!launched) {
+                    viewModel.emitMessage(
+                        if (isFa) "برنامه پیامک روی دستگاه یافت نشد."
+                        else "No SMS app available on this device."
+                    )
+                }
+            },
         )
     }
 }
@@ -1380,5 +1579,401 @@ private fun OrderMoneyRow(
         labelFontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
         valueFontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold,
         minEffectiveWidthDp = 280f,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OrderDetailTrackingCard(
+    o: Order,
+    isFa: Boolean,
+    isOnline: Boolean,
+    canWrite: Boolean,
+    trackingInput: String,
+    onTrackingInputChange: (String) -> Unit,
+    isSaving: Boolean,
+    onSaveTracking: () -> Unit,
+    onAddAsCustomerNote: () -> Unit,
+    onOpenSmsDialog: () -> Unit,
+    onCopyTracking: (String) -> Unit,
+) {
+    val savedCode = o.trackingCode
+    val normalizedInput = OrderTrackingHelper.normalizeCode(trackingInput)
+    val fontScale = LocalDensity.current.fontScale
+
+    WooCard(modifier = Modifier.testTag("order_tracking_card")) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.LocalShipping,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = if (isFa) "کد رهگیری پستی" else "Postal Tracking Code",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                if (savedCode.isNotBlank()) {
+                    Surface(
+                        color = StatusCompleted.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.testTag("tracking_saved_badge"),
+                    ) {
+                        SingleLineLabel(
+                            text = if (isFa) "ذخیره‌شده" else "Saved",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StatusCompleted,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = if (isFa) {
+                    "ذخیره در متادیتای سفارش (${OrderTrackingHelper.META_KEY}) بدون نیاز به افزونه"
+                } else {
+                    "Saved in order meta_data (${OrderTrackingHelper.META_KEY}) without a plugin"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            OutlinedTextField(
+                value = trackingInput,
+                onValueChange = onTrackingInputChange,
+                enabled = isOnline && canWrite && !isSaving,
+                label = { Text(if (isFa) "کد مرسوله پستی" else "Tracking number") },
+                placeholder = { Text(if (isFa) "مثلاً: 123456789012345678901234" else "e.g. 123456789012345678901234") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                trailingIcon = {
+                    val copyTarget = normalizedInput.ifBlank { savedCode }
+                    if (copyTarget.isNotBlank()) {
+                        IconButton(
+                            onClick = { onCopyTracking(copyTarget) },
+                            modifier = Modifier.testTag("copy_tracking_code_button"),
+                        ) {
+                            Icon(
+                                Icons.Outlined.ContentCopy,
+                                contentDescription = if (isFa) "کپی کد رهگیری" else "Copy tracking code",
+                            )
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("order_tracking_code_input"),
+            )
+
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val stackActions = shouldStackRow(maxWidth, fontScale, 320f)
+                val saveButton: @Composable (Modifier) -> Unit = { m ->
+                    Button(
+                        onClick = onSaveTracking,
+                        enabled = isOnline && canWrite && !isSaving && normalizedInput.isNotBlank(),
+                        modifier = m
+                            .heightIn(min = 48.dp)
+                            .testTag("save_tracking_code_button"),
+                    ) {
+                        if (isSaving) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        } else {
+                            Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        SingleLineLabel(
+                            if (savedCode.isNotBlank()) {
+                                if (isFa) "به‌روزرسانی" else "Update"
+                            } else {
+                                if (isFa) "ذخیره کد رهگیری" else "Save Tracking"
+                            }
+                        )
+                    }
+                }
+                val smsButton: @Composable (Modifier) -> Unit = { m ->
+                    FilledTonalButton(
+                        onClick = onOpenSmsDialog,
+                        enabled = savedCode.isNotBlank() || normalizedInput.isNotBlank(),
+                        modifier = m
+                            .heightIn(min = 48.dp)
+                            .testTag("open_tracking_sms_button"),
+                    ) {
+                        Icon(Icons.Outlined.Sms, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        SingleLineLabel(if (isFa) "ارسال پیامک" else "Send SMS")
+                    }
+                }
+
+                if (stackActions) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        saveButton(Modifier.fillMaxWidth())
+                        smsButton(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        saveButton(Modifier.weight(1f))
+                        smsButton(Modifier.weight(1f))
+                    }
+                }
+            }
+
+            if (savedCode.isNotBlank() && isOnline && canWrite) {
+                OutlinedButton(
+                    onClick = onAddAsCustomerNote,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("add_tracking_customer_note_button"),
+                ) {
+                    Icon(Icons.Outlined.MarkEmailRead, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    SingleLineLabel(if (isFa) "ثبت در یادداشت مشتری" else "Add as Customer Note")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfirmTrackingNoteDialog(
+    notePreview: String,
+    isFa: Boolean,
+    hasPhone: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+    onSendSmsAfter: () -> Unit,
+) {
+    ResponsiveFormDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.MarkEmailRead,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp),
+            )
+        },
+        title = {
+            Text(
+                text = if (isFa) "افزودن کد رهگیری به یادداشت مشتری" else "Add Tracking Customer Note",
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        },
+        text = {
+            Text(
+                text = if (isFa) {
+                    "آیا مایلید این پیام به عنوان یادداشت قابل مشاهده برای مشتری در سفارش ثبت شود؟"
+                } else {
+                    "Add this message as a customer-visible order note in WooCommerce?"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = notePreview,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+            Text(
+                text = if (isFa) {
+                    "در صورت فعال بودن ایمیل‌های ووکامرس، این یادداشت برای خریدار ایمیل نیز خواهد شد."
+                } else {
+                    "If WooCommerce emails are enabled, the customer will also receive an email notification."
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        confirmButton = { btnModifier ->
+            Button(
+                onClick = onConfirm,
+                modifier = btnModifier
+                    .heightIn(min = 48.dp)
+                    .testTag("confirm_tracking_note_button"),
+            ) {
+                SingleLineLabel(if (isFa) "تأیید و ثبت یادداشت" else "Confirm & Add")
+            }
+        },
+        dismissButton = { btnModifier ->
+            TextButton(
+                onClick = onDismiss,
+                modifier = btnModifier.heightIn(min = 48.dp),
+            ) {
+                SingleLineLabel(if (isFa) "بعداً" else "Not Now")
+            }
+        },
+        extraDismissButton = if (hasPhone) {
+            { btnModifier ->
+                OutlinedButton(
+                    onClick = onSendSmsAfter,
+                    modifier = btnModifier
+                        .heightIn(min = 48.dp)
+                        .testTag("tracking_note_open_sms_button"),
+                ) {
+                    SingleLineLabel(if (isFa) "ارسال پیامک" else "Send SMS")
+                }
+            }
+        } else null,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TrackingSmsDialog(
+    order: Order,
+    storeName: String,
+    trackingCode: String,
+    initialTemplate: String,
+    isFa: Boolean,
+    onDismiss: () -> Unit,
+    onLaunchSms: (template: String, renderedBody: String, saveTemplate: Boolean) -> Unit,
+) {
+    var template by remember(initialTemplate) { mutableStateOf(initialTemplate) }
+    var saveTemplate by remember { mutableStateOf(true) }
+    val preview = remember(template, order, storeName, trackingCode) {
+        OrderTrackingHelper.renderSmsTemplate(
+            template = template,
+            order = order,
+            storeName = storeName,
+            trackingCode = trackingCode,
+        )
+    }
+
+    ResponsiveFormDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.Sms,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp),
+            )
+        },
+        title = {
+            Text(
+                text = if (isFa) "ارسال پیامک کد رهگیری" else "Send Tracking SMS",
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        },
+        text = {
+            Text(
+                text = "${if (isFa) "گیرنده:" else "Recipient:"} ${order.billing.phone}",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+            OutlinedTextField(
+                value = template,
+                onValueChange = { template = it },
+                label = { Text(if (isFa) "قالب پیامک (فارسی)" else "SMS Template (Persian)") },
+                minLines = 3,
+                maxLines = 6,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tracking_sms_template_input"),
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                OrderTrackingHelper.PLACEHOLDERS.forEach { placeholder ->
+                    SuggestionChip(
+                        onClick = {
+                            template = if (template.isBlank() || template.endsWith(" ") || template.endsWith("\n")) {
+                                "$template$placeholder"
+                            } else {
+                                "$template $placeholder"
+                            }
+                        },
+                        label = { SingleLineLabel(placeholder, style = MaterialTheme.typography.labelSmall) },
+                    )
+                }
+                TextButton(
+                    onClick = { template = OrderTrackingHelper.DEFAULT_SMS_TEMPLATE_FA },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    SingleLineLabel(
+                        if (isFa) "پیش‌فرض" else "Reset",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+            Text(
+                text = if (isFa) "پیش‌نمایش پیام" else "Message Preview",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = preview,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier
+                        .padding(12.dp)
+                        .testTag("tracking_sms_preview_text"),
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = saveTemplate,
+                    onCheckedChange = { saveTemplate = it },
+                )
+                Text(
+                    text = if (isFa) "ذخیره این قالب برای سفارش‌های بعدی" else "Save this template for future orders",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        },
+        confirmButton = { btnModifier ->
+            Button(
+                onClick = { onLaunchSms(template, preview, saveTemplate) },
+                enabled = preview.isNotBlank() && order.billing.phone.isNotBlank(),
+                modifier = btnModifier
+                    .heightIn(min = 48.dp)
+                    .testTag("launch_tracking_sms_button"),
+            ) {
+                SingleLineLabel(if (isFa) "باز کردن پیامک" else "Open SMS App")
+            }
+        },
+        dismissButton = { btnModifier ->
+            TextButton(
+                onClick = onDismiss,
+                modifier = btnModifier.heightIn(min = 48.dp),
+            ) {
+                SingleLineLabel(if (isFa) "انصراف" else "Cancel")
+            }
+        },
     )
 }

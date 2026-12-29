@@ -65,6 +65,14 @@ object AnalyticsCalculator {
         nowDate: LocalDate = LocalDate.now(zoneId),
         fromCache: Boolean = false,
         lastUpdatedAt: Long = System.currentTimeMillis(),
+        isOrdersPartial: Boolean = false,
+        isProductsPartial: Boolean = false,
+        ordersFetchedCount: Int = orders.size,
+        ordersExpectedCount: Int = 0,
+        productsFetchedCount: Int = productsCount,
+        productsExpectedCount: Int = 0,
+        partialReasonFa: String = "",
+        partialReasonEn: String = "",
     ): DashboardMetrics {
         val (rangeStart, rangeEnd) = dateRangeBounds(filter, nowDate, customStart, customEnd)
         val rangeDays = (java.time.temporal.ChronoUnit.DAYS.between(rangeStart, rangeEnd) + 1).coerceAtLeast(1)
@@ -220,6 +228,14 @@ object AnalyticsCalculator {
             latestOrders = orders.take(6),
             lastUpdatedAt = lastUpdatedAt,
             fromCache = fromCache,
+            isOrdersPartial = isOrdersPartial,
+            isProductsPartial = isProductsPartial,
+            ordersFetchedCount = ordersFetchedCount,
+            ordersExpectedCount = ordersExpectedCount,
+            productsFetchedCount = productsFetchedCount,
+            productsExpectedCount = productsExpectedCount,
+            partialReasonFa = partialReasonFa,
+            partialReasonEn = partialReasonEn,
         )
     }
 

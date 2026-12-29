@@ -24,6 +24,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -42,6 +43,24 @@ class WooRepository(
     private val productAdapter = WooNetworkFactory.moshi.adapter(ProductDto::class.java)
     private val customerAdapter = WooNetworkFactory.moshi.adapter(CustomerDto::class.java)
 
+    companion object {
+        const val PAGE_SIZE = 100
+        const val BATCH_CHUNK_SIZE = 100
+        const val MAX_DASHBOARD_ORDER_PAGES = 50
+        const val MAX_DASHBOARD_PRODUCT_PAGES = 50
+        const val MAX_VARIATION_PAGES = 20
+
+        internal fun countStockMetrics(products: List<Product>, lowStockThreshold: Int): Pair<Int, Int> {
+            val outOfStock = products.count {
+                it.stockStatus == "outofstock" || (it.manageStock && it.stockQuantity == 0)
+            }
+            val lowStock = products.count {
+                it.manageStock && it.stockQuantity != null && it.stockQuantity in 1..lowStockThreshold
+            }
+            return outOfStock to lowStock
+        }
+    }
+
     private data class StoreSnapshot(
         val orders: List<Order>,
         val products: List<Product>,
@@ -49,6 +68,32 @@ class WooRepository(
         val customersCount: Int,
         val lowStockThreshold: Int,
         val fetchedAtMs: Long,
+        val coveredStart: LocalDate,
+        val coveredEnd: LocalDate,
+        val isOrdersPartial: Boolean = false,
+        val isProductsPartial: Boolean = false,
+        val ordersExpectedCount: Int = 0,
+        val productsExpectedCount: Int = 0,
+        val partialReasonFa: String = "",
+        val partialReasonEn: String = "",
+    )
+
+    private data class PaginatedOrdersResult(
+        val orders: List<OrderDto>,
+        val expectedTotal: Int,
+        val isPartial: Boolean,
+        val reasonFa: String = "",
+        val reasonEn: String = "",
+        val firstPageError: AppResult.Error? = null,
+    )
+
+    private data class PaginatedProductsResult(
+        val products: List<ProductDto>,
+        val expectedTotal: Int,
+        val isPartial: Boolean,
+        val reasonFa: String = "",
+        val reasonEn: String = "",
+        val firstPageFailed: Boolean = false,
     )
 
     private val snapshots = ConcurrentHashMap<String, StoreSnapshot>()
@@ -62,18 +107,26 @@ class WooRepository(
         calendarType: CalendarType,
         language: AppLanguage,
         lowStockThreshold: Int,
-        customStart: java.time.LocalDate? = null,
-        customEnd: java.time.LocalDate? = null,
+        customStart: LocalDate? = null,
+        customEnd: LocalDate? = null,
+        nowDate: LocalDate? = null,
     ): DashboardMetrics? {
         val snap = snapshots[store.id] ?: return null
         val zoneId = runCatching { ZoneId.of(store.timezone) }.getOrDefault(ZoneId.systemDefault())
+        val today = nowDate ?: LocalDate.now(zoneId)
+        val (rangeStart, rangeEnd) = AnalyticsCalculator.dateRangeBounds(filter, today, customStart, customEnd)
+        val rangeDays = (java.time.temporal.ChronoUnit.DAYS.between(rangeStart, rangeEnd) + 1).coerceAtLeast(1)
+        val prevStart = rangeStart.minusDays(rangeDays)
+        // Recompute instantaneously only when the snapshot fully covers the requested range and previous period
+        if (snap.isOrdersPartial || prevStart.isBefore(snap.coveredStart) || rangeEnd.isAfter(snap.coveredEnd)) {
+            return null
+        }
+        val (outOfStock, lowStock) = countStockMetrics(snap.products, lowStockThreshold)
         return AnalyticsCalculator.computeDashboard(
             orders = snap.orders,
             productsCount = snap.productsCount,
-            outOfStockCount = snap.products.count { it.stockStatus == "outofstock" },
-            lowStockCount = snap.products.count {
-                it.manageStock && it.stockQuantity != null && it.stockQuantity in 1..lowStockThreshold
-            },
+            outOfStockCount = outOfStock,
+            lowStockCount = lowStock,
             customersCount = snap.customersCount,
             filter = filter,
             zoneId = zoneId,
@@ -81,8 +134,17 @@ class WooRepository(
             language = language,
             customStart = customStart,
             customEnd = customEnd,
+            nowDate = today,
             fromCache = false,
             lastUpdatedAt = snap.fetchedAtMs,
+            isOrdersPartial = snap.isOrdersPartial,
+            isProductsPartial = snap.isProductsPartial,
+            ordersFetchedCount = snap.orders.size,
+            ordersExpectedCount = snap.ordersExpectedCount,
+            productsFetchedCount = snap.products.size,
+            productsExpectedCount = snap.productsExpectedCount,
+            partialReasonFa = snap.partialReasonFa,
+            partialReasonEn = snap.partialReasonEn,
         )
     }
 
@@ -290,24 +352,167 @@ class WooRepository(
     }
 
     // ---------------- Dashboard ----------------
+    private suspend fun fetchAllOrdersInRange(
+        api: WooCommerceApi,
+        startDate: LocalDate,
+        endDate: LocalDate,
+        zoneId: ZoneId,
+        maxPages: Int = MAX_DASHBOARD_ORDER_PAGES,
+    ): PaginatedOrdersResult {
+        val afterIso = startDate.atStartOfDay(zoneId).toInstant().toString()
+        val beforeIso = endDate.plusDays(1).atStartOfDay(zoneId).minusSeconds(1).toInstant().toString()
+        val byId = linkedMapOf<Long, OrderDto>()
+        var expectedTotal = 0
+        var isPartial = false
+        var reasonFa = ""
+        var reasonEn = ""
+
+        for (page in 1..maxPages) {
+            when (
+                val res = safeGetCall(maxRetries = 1) {
+                    api.getOrders(
+                        page = page,
+                        perPage = PAGE_SIZE,
+                        status = "any",
+                        after = afterIso,
+                        before = beforeIso,
+                        orderBy = "date",
+                        order = "desc",
+                    )
+                }
+            ) {
+                is AppResult.Error -> {
+                    if (page == 1) {
+                        return PaginatedOrdersResult(
+                            orders = emptyList(),
+                            expectedTotal = 0,
+                            isPartial = true,
+                            reasonFa = res.error.messageFa,
+                            reasonEn = res.error.messageEn,
+                            firstPageError = res,
+                        )
+                    }
+                    isPartial = true
+                    reasonFa = "دریافت صفحه $page سفارش‌ها ناموفق بود؛ نتایج بر اساس ${byId.size} سفارش دریافت‌شده است."
+                    reasonEn = "Orders page $page failed to load; showing partial results (${byId.size} orders loaded)."
+                    break
+                }
+                is AppResult.Success -> {
+                    if (res.totalItems > expectedTotal) expectedTotal = res.totalItems
+                    res.data.forEach { dto -> byId[dto.id] = dto }
+                    val hasMore = if (res.hasTotalPagesHeader) {
+                        page < res.totalPages
+                    } else {
+                        res.data.size >= PAGE_SIZE
+                    }
+                    if (res.data.isEmpty() || !hasMore) break
+                    if (page == maxPages) {
+                        isPartial = true
+                        reasonFa = "تعداد سفارش‌های این بازه از سقف ${maxPages * PAGE_SIZE} بیشتر است؛ نتایج ناقص است."
+                        reasonEn = "Orders in this range exceed the ${maxPages * PAGE_SIZE} safety limit; showing partial results."
+                    }
+                }
+            }
+        }
+
+        val finalExpected = if (expectedTotal > 0) maxOf(expectedTotal, byId.size) else byId.size
+        return PaginatedOrdersResult(
+            orders = byId.values.toList(),
+            expectedTotal = finalExpected,
+            isPartial = isPartial,
+            reasonFa = reasonFa,
+            reasonEn = reasonEn,
+        )
+    }
+
+    private suspend fun fetchAllProducts(
+        api: WooCommerceApi,
+        maxPages: Int = MAX_DASHBOARD_PRODUCT_PAGES,
+    ): PaginatedProductsResult {
+        val byId = linkedMapOf<Long, ProductDto>()
+        var expectedTotal = 0
+        var isPartial = false
+        var reasonFa = ""
+        var reasonEn = ""
+
+        for (page in 1..maxPages) {
+            when (
+                val res = safeGetCall(maxRetries = 1) {
+                    api.getProducts(page = page, perPage = PAGE_SIZE)
+                }
+            ) {
+                is AppResult.Error -> {
+                    if (page == 1) {
+                        return PaginatedProductsResult(
+                            products = emptyList(),
+                            expectedTotal = 0,
+                            isPartial = true,
+                            reasonFa = "دریافت فهرست محصولات ناموفق بود؛ آمار موجودی بر اساس کش است.",
+                            reasonEn = "Failed to fetch products; stock counts use cached items.",
+                            firstPageFailed = true,
+                        )
+                    }
+                    isPartial = true
+                    reasonFa = "دریافت صفحه $page محصولات ناموفق بود؛ آمار موجودی بر اساس ${byId.size} محصول است."
+                    reasonEn = "Products page $page failed to load; stock counts cover ${byId.size} loaded products."
+                    break
+                }
+                is AppResult.Success -> {
+                    if (res.totalItems > expectedTotal) expectedTotal = res.totalItems
+                    res.data.forEach { dto -> byId[dto.id] = dto }
+                    val hasMore = if (res.hasTotalPagesHeader) {
+                        page < res.totalPages
+                    } else {
+                        res.data.size >= PAGE_SIZE
+                    }
+                    if (res.data.isEmpty() || !hasMore) break
+                    if (page == maxPages) {
+                        isPartial = true
+                        reasonFa = "تعداد محصولات از سقف ${maxPages * PAGE_SIZE} بیشتر است؛ آمار موجودی ناقص است."
+                        reasonEn = "Products exceed the ${maxPages * PAGE_SIZE} safety limit; stock counts are partial."
+                    }
+                }
+            }
+        }
+
+        val finalExpected = if (expectedTotal > 0) maxOf(expectedTotal, byId.size) else byId.size
+        return PaginatedProductsResult(
+            products = byId.values.toList(),
+            expectedTotal = finalExpected,
+            isPartial = isPartial,
+            reasonFa = reasonFa,
+            reasonEn = reasonEn,
+        )
+    }
+
     suspend fun loadDashboard(
         store: StoreConnection,
         filter: DateRangeFilter,
         calendarType: CalendarType,
         language: AppLanguage,
         lowStockThreshold: Int,
-        customStart: java.time.LocalDate? = null,
-        customEnd: java.time.LocalDate? = null,
+        customStart: LocalDate? = null,
+        customEnd: LocalDate? = null,
+        apiOverride: WooCommerceApi? = null,
+        onlineOverride: Boolean? = null,
+        nowDateOverride: LocalDate? = null,
+        maxOrderPages: Int = MAX_DASHBOARD_ORDER_PAGES,
+        maxProductPages: Int = MAX_DASHBOARD_PRODUCT_PAGES,
     ): AppResult<DashboardMetrics> = withContext(Dispatchers.IO) {
         val zoneId = runCatching { ZoneId.of(store.timezone) }.getOrDefault(ZoneId.systemDefault())
-        if (!networkMonitor.isOnlineNow()) {
+        val today = nowDateOverride ?: LocalDate.now(zoneId)
+        val (rangeStart, rangeEnd) = AnalyticsCalculator.dateRangeBounds(filter, today, customStart, customEnd)
+        val rangeDays = (java.time.temporal.ChronoUnit.DAYS.between(rangeStart, rangeEnd) + 1).coerceAtLeast(1)
+        val prevStart = rangeStart.minusDays(rangeDays)
+        val fetchStart = minOf(prevStart, today.withDayOfMonth(1), today.minusDays(6), today.minusDays(1))
+        val fetchEnd = maxOf(rangeEnd, today)
+
+        val online = onlineOverride ?: networkMonitor.isOnlineNow()
+        if (!online) {
             val cachedOrders = getCachedOrders(store.id)
             val cachedProducts = getCachedProducts(store.id)
             val cachedCustomers = getCachedCustomers(store.id)
-            val outCount = cachedProducts.count { it.stockStatus == "outofstock" }
-            val lowCount = cachedProducts.count {
-                it.manageStock && it.stockQuantity != null && it.stockQuantity in 1..lowStockThreshold
-            }
+            val (outCount, lowCount) = countStockMetrics(cachedProducts, lowStockThreshold)
             return@withContext AppResult.Success(
                 AnalyticsCalculator.computeDashboard(
                     orders = cachedOrders,
@@ -321,34 +526,41 @@ class WooRepository(
                     language = language,
                     customStart = customStart,
                     customEnd = customEnd,
+                    nowDate = today,
                     fromCache = true,
                     lastUpdatedAt = store.lastSyncTimestamp,
+                    isOrdersPartial = true,
+                    isProductsPartial = true,
+                    ordersFetchedCount = cachedOrders.size,
+                    ordersExpectedCount = 0,
+                    productsFetchedCount = cachedProducts.size,
+                    productsExpectedCount = 0,
+                    partialReasonFa = "حالت آفلاین؛ آمار بر اساس داده‌های ذخیره‌شده است.",
+                    partialReasonEn = "Offline mode; metrics are computed from cached data.",
                 )
             )
         }
 
-        val api = apiFor(store)
-        // Run independent lightweight requests in parallel for faster dashboard load
-        val (ordersRes, productsTotalsRes, customersTotalsRes, productsRes) = coroutineScope {
-            val ordersDef = async { safeGetCall { api.getOrders(page = 1, perPage = 100, status = "any") } }
+        val api = apiOverride ?: apiFor(store)
+        val (ordersPageRes, productsTotalsRes, customersTotalsRes, productsPageRes) = coroutineScope {
+            val ordersDef = async { fetchAllOrdersInRange(api, fetchStart, fetchEnd, zoneId, maxOrderPages) }
             val prodTotalsDef = async { safeGetCall(maxRetries = 0) { api.getProductTotals() } }
             val custTotalsDef = async { safeGetCall(maxRetries = 0) { api.getCustomerTotals() } }
-            val prodDef = async { safeGetCall(maxRetries = 0) { api.getProducts(page = 1, perPage = 50) } }
+            val prodDef = async { fetchAllProducts(api, maxProductPages) }
             Quad(ordersDef.await(), prodTotalsDef.await(), custTotalsDef.await(), prodDef.await())
         }
 
-        if (ordersRes is AppResult.Error) {
+        ordersPageRes.firstPageError?.let { firstErr ->
             val cachedOrders = getCachedOrders(store.id)
             if (cachedOrders.isNotEmpty()) {
                 val cachedProducts = getCachedProducts(store.id)
+                val (outCount, lowCount) = countStockMetrics(cachedProducts, lowStockThreshold)
                 return@withContext AppResult.Success(
                     AnalyticsCalculator.computeDashboard(
                         orders = cachedOrders,
                         productsCount = cachedProducts.size,
-                        outOfStockCount = cachedProducts.count { it.stockStatus == "outofstock" },
-                        lowStockCount = cachedProducts.count {
-                            it.manageStock && it.stockQuantity != null && it.stockQuantity in 1..lowStockThreshold
-                        },
+                        outOfStockCount = outCount,
+                        lowStockCount = lowCount,
                         customersCount = getCachedCustomers(store.id).size,
                         filter = filter,
                         zoneId = zoneId,
@@ -356,38 +568,59 @@ class WooRepository(
                         language = language,
                         customStart = customStart,
                         customEnd = customEnd,
+                        nowDate = today,
                         fromCache = true,
                         lastUpdatedAt = store.lastSyncTimestamp,
+                        isOrdersPartial = true,
+                        isProductsPartial = true,
+                        ordersFetchedCount = cachedOrders.size,
+                        ordersExpectedCount = 0,
+                        productsFetchedCount = cachedProducts.size,
+                        productsExpectedCount = 0,
+                        partialReasonFa = "دریافت سفارش‌ها ناموفق بود؛ آمار بر اساس کش است.",
+                        partialReasonEn = "Failed to fetch orders; metrics are computed from cached data.",
                     )
                 )
             }
-            return@withContext ordersRes
+            return@withContext firstErr
         }
 
-        val orderDtos = (ordersRes as AppResult.Success).data
+        val orderDtos = ordersPageRes.orders
         cacheOrders(store.id, orderDtos)
         val orders = orderDtos.map { it.toDomain() }
 
-        val productsList = if (productsRes is AppResult.Success) {
-            cacheProducts(store.id, productsRes.data)
-            productsRes.data.map { it.toDomain() }
+        val productsList = if (!productsPageRes.firstPageFailed) {
+            cacheProducts(store.id, productsPageRes.products)
+            productsPageRes.products.map { it.toDomain() }
         } else {
             getCachedProducts(store.id)
         }
 
+        val totalsApiCount = (productsTotalsRes as? AppResult.Success)?.data?.sumOf { it.total ?: 0 } ?: 0
         val productsCount = when {
-            productsTotalsRes is AppResult.Success -> productsTotalsRes.data.sumOf { it.total ?: 0 }
-            productsRes is AppResult.Success && productsRes.totalItems > 0 -> productsRes.totalItems
+            productsPageRes.isPartial && totalsApiCount > 0 -> maxOf(totalsApiCount, productsList.size)
+            productsPageRes.isPartial && productsPageRes.expectedTotal > 0 -> maxOf(productsPageRes.expectedTotal, productsList.size)
+            totalsApiCount > 0 -> maxOf(totalsApiCount, productsList.size)
+            productsPageRes.expectedTotal > 0 -> maxOf(productsPageRes.expectedTotal, productsList.size)
+            else -> productsList.size
+        }
+        val productsExpectedCount = when {
+            productsPageRes.expectedTotal > 0 -> maxOf(productsPageRes.expectedTotal, totalsApiCount)
+            totalsApiCount > 0 -> totalsApiCount
             else -> productsList.size
         }
         val customersCount = when {
             customersTotalsRes is AppResult.Success -> customersTotalsRes.data.sumOf { it.total ?: 0 }
             else -> getCachedCustomers(store.id).size
         }
-        val outOfStock = productsList.count { it.stockStatus == "outofstock" }
-        val lowStock = productsList.count {
-            it.manageStock && it.stockQuantity != null && it.stockQuantity in 1..lowStockThreshold
-        }
+        val (outOfStock, lowStock) = countStockMetrics(productsList, lowStockThreshold)
+
+        val partialReasonFa = listOf(ordersPageRes.reasonFa, productsPageRes.reasonFa)
+            .filter { it.isNotBlank() }
+            .joinToString("\n")
+        val partialReasonEn = listOf(ordersPageRes.reasonEn, productsPageRes.reasonEn)
+            .filter { it.isNotBlank() }
+            .joinToString("\n")
 
         val now = System.currentTimeMillis()
         snapshots[store.id] = StoreSnapshot(
@@ -397,6 +630,14 @@ class WooRepository(
             customersCount = customersCount,
             lowStockThreshold = lowStockThreshold,
             fetchedAtMs = now,
+            coveredStart = fetchStart,
+            coveredEnd = fetchEnd,
+            isOrdersPartial = ordersPageRes.isPartial,
+            isProductsPartial = productsPageRes.isPartial,
+            ordersExpectedCount = ordersPageRes.expectedTotal,
+            productsExpectedCount = productsExpectedCount,
+            partialReasonFa = partialReasonFa,
+            partialReasonEn = partialReasonEn,
         )
         credentialStore.updateLastSync(store.id, now)
         healthStore?.recordSyncSuccess(store.id, now)
@@ -414,8 +655,17 @@ class WooRepository(
                 language = language,
                 customStart = customStart,
                 customEnd = customEnd,
+                nowDate = today,
                 fromCache = false,
                 lastUpdatedAt = now,
+                isOrdersPartial = ordersPageRes.isPartial,
+                isProductsPartial = productsPageRes.isPartial,
+                ordersFetchedCount = orders.size,
+                ordersExpectedCount = ordersPageRes.expectedTotal,
+                productsFetchedCount = productsList.size,
+                productsExpectedCount = productsExpectedCount,
+                partialReasonFa = partialReasonFa,
+                partialReasonEn = partialReasonEn,
             )
         )
     }
@@ -548,6 +798,32 @@ class WooRepository(
         when (val res = safeWriteCall { apiFor(store).updateOrder(orderId, payload) }) {
             is AppResult.Success -> {
                 cacheOrders(store.id, listOf(res.data))
+                AppResult.Success(res.data.toDomain())
+            }
+            is AppResult.Error -> res
+        }
+    }
+
+    suspend fun updateOrderTrackingCode(
+        store: StoreConnection,
+        orderId: Long,
+        trackingCode: String,
+        existingMetaId: Long? = null,
+        apiOverride: WooCommerceApi? = null,
+        onlineOverride: Boolean? = null,
+    ): AppResult<Order> = withContext(Dispatchers.IO) {
+        val online = onlineOverride ?: networkMonitor.isOnlineNow()
+        if (!online) return@withContext AppResult.Error(AppError.OfflineBlocked())
+        val normalized = com.example.domain.usecase.OrderTrackingHelper.normalizeCode(trackingCode)
+        val payload = com.example.domain.usecase.OrderTrackingHelper.buildMetaUpdatePayload(
+            trackingCode = normalized,
+            existingMetaId = existingMetaId,
+        )
+        val api = apiOverride ?: apiFor(store)
+        when (val res = safeWriteCall { api.updateOrder(orderId, payload) }) {
+            is AppResult.Success -> {
+                cacheOrders(store.id, listOf(res.data))
+                healthStore?.recordApiSuccess(store.id)
                 AppResult.Success(res.data.toDomain())
             }
             is AppResult.Error -> res
@@ -723,23 +999,164 @@ class WooRepository(
 
     suspend fun batchUpdateStock(
         store: StoreConnection,
-        updates: List<Map<String, Any?>>,
-    ): AppResult<Int> = withContext(Dispatchers.IO) {
-        requireOnline()?.let { return@withContext AppResult.Error(it) }
-        val payload = mapOf("update" to updates)
-        when (val res = safeWriteCall { apiFor(store).batchUpdateProducts(payload) }) {
-            is AppResult.Success -> AppResult.Success(updates.size)
-            is AppResult.Error -> res
+        items: List<StockUpdateItem>,
+        language: AppLanguage = AppLanguage.FA,
+        apiOverride: WooCommerceApi? = null,
+        onlineOverride: Boolean? = null,
+    ): AppResult<BatchStockUpdateResult> = withContext(Dispatchers.IO) {
+        val online = onlineOverride ?: networkMonitor.isOnlineNow()
+        if (!online) return@withContext AppResult.Error(AppError.OfflineBlocked())
+        if (items.isEmpty()) {
+            return@withContext AppResult.Success(BatchStockUpdateResult(requestedCount = 0, succeededCount = 0))
         }
-    }
 
-    suspend fun getVariations(store: StoreConnection, productId: Long): AppResult<List<ProductVariation>> =
-        withContext(Dispatchers.IO) {
-            when (val res = safeGetCall { apiFor(store).getVariations(productId) }) {
-                is AppResult.Success -> AppResult.Success(res.data.map { it.toDomain() })
-                is AppResult.Error -> res
+        val api = apiOverride ?: apiFor(store)
+        val succeededKeys = linkedSetOf<String>()
+        val failures = mutableListOf<StockUpdateFailure>()
+        var chunksAttempted = 0
+        var chunksFailed = 0
+
+        fun buildPayload(chunk: List<StockUpdateItem>): Map<String, Any?> = mapOf(
+            "update" to chunk.map { item ->
+                val qty = item.stockQuantity.coerceAtLeast(0)
+                mapOf(
+                    "id" to item.targetId,
+                    "manage_stock" to item.manageStock,
+                    "stock_quantity" to qty,
+                    "stock_status" to item.stockStatus.ifBlank { if (qty > 0) "instock" else "outofstock" },
+                )
+            }
+        )
+
+        fun parseJsonId(raw: Any?): Long? = when (raw) {
+            is Number -> raw.toLong()
+            is String -> raw.toLongOrNull()
+            else -> null
+        }
+
+        fun recordChunkResult(chunk: List<StockUpdateItem>, res: AppResult<Map<String, Any?>>) {
+            when (res) {
+                is AppResult.Error -> {
+                    chunksFailed++
+                    val reason = res.error.message(language)
+                    chunk.forEach { item ->
+                        failures += StockUpdateFailure(
+                            productId = item.productId,
+                            variationId = item.variationId,
+                            label = item.label,
+                            reason = reason,
+                            httpCode = res.error.httpCode,
+                        )
+                    }
+                }
+                is AppResult.Success -> {
+                    val rawList = res.data["update"] as? List<*>
+                    if (rawList.isNullOrEmpty()) {
+                        chunk.forEach { succeededKeys += it.key }
+                        return
+                    }
+                    val chunkById = chunk.associateBy { it.targetId }
+                    val seenIds = mutableSetOf<Long>()
+                    rawList.forEachIndexed { idx, rawEntry ->
+                        val entry = rawEntry as? Map<*, *> ?: return@forEachIndexed
+                        val entryId = parseJsonId(entry["id"])
+                        val matchedItem = (entryId?.let { chunkById[it] }) ?: chunk.getOrNull(idx) ?: return@forEachIndexed
+                        seenIds += matchedItem.targetId
+                        val errorObj = entry["error"] as? Map<*, *>
+                        if (errorObj != null && errorObj.isNotEmpty()) {
+                            val errMsg = (errorObj["message"] as? String)?.takeIf { it.isNotBlank() }
+                                ?: (errorObj["code"] as? String)?.takeIf { it.isNotBlank() }
+                                ?: if (language == AppLanguage.FA) "خطای نامشخص از سرور" else "Unknown server error"
+                            failures += StockUpdateFailure(
+                                productId = matchedItem.productId,
+                                variationId = matchedItem.variationId,
+                                label = matchedItem.label,
+                                reason = errMsg,
+                                httpCode = (errorObj["data"] as? Map<*, *>)?.get("status")?.let { parseJsonId(it)?.toInt() },
+                            )
+                        } else {
+                            succeededKeys += matchedItem.key
+                        }
+                    }
+                    chunk.filter { it.targetId !in seenIds }.forEach { missing ->
+                        failures += StockUpdateFailure(
+                            productId = missing.productId,
+                            variationId = missing.variationId,
+                            label = missing.label,
+                            reason = if (language == AppLanguage.FA) {
+                                "تأییدیه‌ای برای این آیتم از سرور دریافت نشد."
+                            } else {
+                                "No update confirmation returned by server."
+                            },
+                        )
+                    }
+                }
             }
         }
+
+        // 1. Simple / parent products in chunks of 100
+        val productChunks = items.filter { !it.isVariation }.chunked(BATCH_CHUNK_SIZE)
+        for (chunk in productChunks) {
+            chunksAttempted++
+            val res = safeWriteCall { api.batchUpdateProducts(buildPayload(chunk)) }
+            recordChunkResult(chunk, res)
+        }
+
+        // 2. Variations grouped by parent productId, each group in chunks of 100
+        val variationGroups = items.filter { it.isVariation }.groupBy { it.productId }
+        for ((productId, varItems) in variationGroups) {
+            for (chunk in varItems.chunked(BATCH_CHUNK_SIZE)) {
+                chunksAttempted++
+                val res = safeWriteCall { api.batchUpdateVariations(productId, buildPayload(chunk)) }
+                recordChunkResult(chunk, res)
+            }
+        }
+
+        AppResult.Success(
+            BatchStockUpdateResult(
+                requestedCount = items.size,
+                succeededCount = succeededKeys.size,
+                succeededKeys = succeededKeys,
+                failures = failures,
+                chunksAttempted = chunksAttempted,
+                chunksFailed = chunksFailed,
+            )
+        )
+    }
+
+    suspend fun getVariations(
+        store: StoreConnection,
+        productId: Long,
+        apiOverride: WooCommerceApi? = null,
+        maxPages: Int = MAX_VARIATION_PAGES,
+    ): AppResult<List<ProductVariation>> = withContext(Dispatchers.IO) {
+        val api = apiOverride ?: apiFor(store)
+        val byId = linkedMapOf<Long, ProductVariation>()
+        var expectedTotal = 0
+        for (page in 1..maxPages) {
+            when (val res = safeGetCall(maxRetries = 1) { api.getVariations(productId, page = page, perPage = PAGE_SIZE) }) {
+                is AppResult.Error -> {
+                    if (page == 1) return@withContext res
+                    return@withContext AppResult.Success(
+                        data = byId.values.toList(),
+                        totalItems = maxOf(expectedTotal, byId.size),
+                        totalPages = maxPages,
+                    )
+                }
+                is AppResult.Success -> {
+                    if (res.totalItems > expectedTotal) expectedTotal = res.totalItems
+                    res.data.forEach { dto -> byId[dto.id] = dto.toDomain() }
+                    val hasMore = if (res.hasTotalPagesHeader) page < res.totalPages else res.data.size >= PAGE_SIZE
+                    if (res.data.isEmpty() || !hasMore) break
+                }
+            }
+        }
+        AppResult.Success(
+            data = byId.values.toList(),
+            totalItems = maxOf(expectedTotal, byId.size),
+            totalPages = 1,
+        )
+    }
 
     suspend fun saveVariation(
         store: StoreConnection,

@@ -259,6 +259,16 @@ fun DashboardScreen(
                     )
                 }
             }
+            if (metrics.isPartial && !metrics.fromCache) {
+                item {
+                    PartialDataBanner(
+                        metrics = metrics,
+                        isFa = isFa,
+                        num = ::num,
+                        onRetry = { viewModel.loadDashboard(refresh = true) },
+                    )
+                }
+            }
 
             // Date range filter chips
             item {
@@ -588,6 +598,17 @@ fun DashboardScreen(
                 }
 
                 // Store catalog & customers KPIs (4-col on tablet, 2x2 on phone)
+                val productsPartialSubtitle = if (metrics.isProductsPartial) {
+                    if (metrics.productsExpectedCount > 0) {
+                        if (isFa) {
+                            "ناقص (${num(metrics.productsFetchedCount)}/${num(metrics.productsExpectedCount)})"
+                        } else {
+                            "Partial (${metrics.productsFetchedCount}/${metrics.productsExpectedCount})"
+                        }
+                    } else {
+                        if (isFa) "ناقص" else "Partial"
+                    }
+                } else null
                 if (isWide) {
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -610,6 +631,7 @@ fun DashboardScreen(
                                 value = num(metrics.outOfStockCount),
                                 icon = Icons.Outlined.RemoveShoppingCart,
                                 accentColor = CrimsonError,
+                                subtitle = productsPartialSubtitle,
                                 modifier = Modifier
                                     .weight(1f)
                                     .clickable { onNavigateInventory() },
@@ -619,6 +641,7 @@ fun DashboardScreen(
                                 value = num(metrics.lowStockCount),
                                 icon = Icons.Outlined.WarningAmber,
                                 accentColor = AmberTertiary,
+                                subtitle = productsPartialSubtitle,
                                 modifier = Modifier
                                     .weight(1f)
                                     .clickable { onNavigateInventory() },
@@ -647,6 +670,7 @@ fun DashboardScreen(
                                 value = num(metrics.outOfStockCount),
                                 icon = Icons.Outlined.RemoveShoppingCart,
                                 accentColor = CrimsonError,
+                                subtitle = productsPartialSubtitle,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { onNavigateInventory() },
@@ -656,6 +680,7 @@ fun DashboardScreen(
                                 value = num(metrics.lowStockCount),
                                 icon = Icons.Outlined.WarningAmber,
                                 accentColor = AmberTertiary,
+                                subtitle = productsPartialSubtitle,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { onNavigateInventory() },
@@ -688,6 +713,7 @@ fun DashboardScreen(
                                 value = num(metrics.outOfStockCount),
                                 icon = Icons.Outlined.RemoveShoppingCart,
                                 accentColor = CrimsonError,
+                                subtitle = productsPartialSubtitle,
                                 modifier = Modifier
                                     .weight(1f)
                                     .clickable { onNavigateInventory() },
@@ -697,6 +723,7 @@ fun DashboardScreen(
                                 value = num(metrics.lowStockCount),
                                 icon = Icons.Outlined.WarningAmber,
                                 accentColor = AmberTertiary,
+                                subtitle = productsPartialSubtitle,
                                 modifier = Modifier
                                     .weight(1f)
                                     .clickable { onNavigateInventory() },
@@ -881,6 +908,7 @@ fun DashboardScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HeroRevenueCard(
     metrics: com.example.domain.model.DashboardMetrics,
@@ -931,10 +959,11 @@ private fun HeroRevenueCard(
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column {
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = "${strings.netSales} ($rangeLabel)",
@@ -942,15 +971,28 @@ private fun HeroRevenueCard(
                             color = Color.White.copy(alpha = 0.86f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
                         )
-                        if (compText != null) {
-                            Spacer(Modifier.width(8.dp))
+                        if (metrics.isOrdersPartial) {
                             Surface(
-                                color = if ((comparison ?: 0.0) >= 0) MintSecondary.copy(alpha = 0.34f) else CrimsonError.copy(alpha = 0.34f),
+                                color = AmberTertiary.copy(alpha = 0.36f),
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.testTag("hero_partial_badge"),
+                            ) {
+                                SingleLineLabel(
+                                    text = if (isFa) "ناقص" else "Partial",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                        if (compText != null && comparison != null) {
+                            Surface(
+                                color = if (comparison >= 0) MintSecondary.copy(alpha = 0.34f) else CrimsonError.copy(alpha = 0.34f),
                                 shape = RoundedCornerShape(999.dp),
                             ) {
-                                Text(
+                                SingleLineLabel(
                                     text = compText,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
@@ -1169,6 +1211,134 @@ private fun OrderSummaryMiniRow(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PartialDataBanner(
+    metrics: com.example.domain.model.DashboardMetrics,
+    isFa: Boolean,
+    num: (Int) -> String,
+    onRetry: () -> Unit,
+) {
+    val fontScale = LocalDensity.current.fontScale
+    val countLines = buildList {
+        if (metrics.isOrdersPartial) {
+            add(
+                if (metrics.ordersExpectedCount > 0) {
+                    if (isFa) {
+                        "سفارش‌ها: ${num(metrics.ordersFetchedCount)} از ${num(metrics.ordersExpectedCount)}"
+                    } else {
+                        "Orders: ${metrics.ordersFetchedCount} of ${metrics.ordersExpectedCount}"
+                    }
+                } else {
+                    if (isFa) "سفارش‌ها: ${num(metrics.ordersFetchedCount)}" else "Orders: ${metrics.ordersFetchedCount}"
+                }
+            )
+        }
+        if (metrics.isProductsPartial) {
+            add(
+                if (metrics.productsExpectedCount > 0) {
+                    if (isFa) {
+                        "محصولات: ${num(metrics.productsFetchedCount)} از ${num(metrics.productsExpectedCount)}"
+                    } else {
+                        "Products: ${metrics.productsFetchedCount} of ${metrics.productsExpectedCount}"
+                    }
+                } else {
+                    if (isFa) "محصولات: ${num(metrics.productsFetchedCount)}" else "Products: ${metrics.productsFetchedCount}"
+                }
+            )
+        }
+    }.joinToString(" • ")
+    val reasonText = (if (isFa) metrics.partialReasonFa else metrics.partialReasonEn).trim()
+    val strings = LocalAppStrings.current
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = AmberTertiary.copy(alpha = 0.14f),
+        border = androidx.compose.foundation.BorderStroke(1.dp, AmberTertiary.copy(alpha = 0.4f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("dashboard_partial_banner"),
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+        ) {
+            val stack = shouldStackRow(maxWidth, fontScale, 320f)
+            val textBlock: @Composable (Modifier) -> Unit = { m ->
+                Row(
+                    modifier = m,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.WarningAmber,
+                        contentDescription = null,
+                        tint = AmberTertiary,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = if (isFa) "نتایج ناقص است" else "Partial results",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        if (countLines.isNotBlank()) {
+                            Text(
+                                text = countLines,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (reasonText.isNotBlank()) {
+                            Text(
+                                text = reasonText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+            if (stack) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    textBlock(Modifier.fillMaxWidth())
+                    OutlinedButton(
+                        onClick = onRetry,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("dashboard_partial_retry_button"),
+                    ) {
+                        SingleLineLabel(strings.retry)
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    textBlock(Modifier.weight(1f))
+                    Spacer(Modifier.width(10.dp))
+                    OutlinedButton(
+                        onClick = onRetry,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("dashboard_partial_retry_button"),
+                    ) {
+                        SingleLineLabel(strings.retry)
+                    }
                 }
             }
         }

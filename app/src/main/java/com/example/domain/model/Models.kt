@@ -109,6 +109,8 @@ data class Order(
     val lineItems: List<OrderLineItem>,
     val refunds: List<OrderRefundSummary>,
     val totalRefunded: BigDecimal,
+    val trackingCode: String = "",
+    val trackingMetaId: Long? = null,
 ) {
     val isGuest: Boolean get() = customerId == 0L
     val customerDisplayName: String
@@ -410,11 +412,56 @@ data class DashboardMetrics(
     val latestOrders: List<Order> = emptyList(),
     val lastUpdatedAt: Long = 0L,
     val fromCache: Boolean = false,
+    val isOrdersPartial: Boolean = false,
+    val isProductsPartial: Boolean = false,
+    val ordersFetchedCount: Int = 0,
+    val ordersExpectedCount: Int = 0,
+    val productsFetchedCount: Int = 0,
+    val productsExpectedCount: Int = 0,
+    val partialReasonFa: String = "",
+    val partialReasonEn: String = "",
 ) {
+    val isPartial: Boolean get() = isOrdersPartial || isProductsPartial
+
     val comparisonPercent: Double?
         get() {
             if (previousPeriodNetSales <= BigDecimal.ZERO) return null
             val diff = netSales.subtract(previousPeriodNetSales)
             return diff.toDouble() / previousPeriodNetSales.toDouble() * 100.0
         }
+}
+
+data class StockUpdateItem(
+    val productId: Long,
+    val variationId: Long? = null,
+    val manageStock: Boolean = true,
+    val stockQuantity: Int,
+    val stockStatus: String = if (stockQuantity > 0) "instock" else "outofstock",
+    val label: String = "",
+) {
+    val isVariation: Boolean get() = variationId != null && variationId > 0L
+    val targetId: Long get() = if (isVariation) variationId!! else productId
+    val key: String get() = if (isVariation) "v:$productId:$variationId" else "p:$productId"
+}
+
+data class StockUpdateFailure(
+    val productId: Long,
+    val variationId: Long? = null,
+    val label: String = "",
+    val reason: String,
+    val httpCode: Int? = null,
+)
+
+data class BatchStockUpdateResult(
+    val requestedCount: Int,
+    val succeededCount: Int,
+    val succeededKeys: Set<String> = emptySet(),
+    val failures: List<StockUpdateFailure> = emptyList(),
+    val chunksAttempted: Int = 0,
+    val chunksFailed: Int = 0,
+) {
+    val failedCount: Int get() = failures.size
+    val isFullSuccess: Boolean get() = failedCount == 0 && succeededCount == requestedCount
+    val isPartialSuccess: Boolean get() = succeededCount > 0 && failedCount > 0
+    val isTotalFailure: Boolean get() = requestedCount > 0 && succeededCount == 0 && failedCount > 0
 }

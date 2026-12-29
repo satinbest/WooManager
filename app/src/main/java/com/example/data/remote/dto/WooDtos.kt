@@ -52,6 +52,13 @@ data class ShippingLineDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class MetaDataDto(
+    val id: Long? = null,
+    val key: String? = null,
+    val value: Any? = null,
+)
+
+@JsonClass(generateAdapter = true)
 data class OrderDto(
     val id: Long,
     val number: String? = null,
@@ -73,6 +80,7 @@ data class OrderDto(
     @Json(name = "customer_note") val customerNote: String? = null,
     @Json(name = "line_items") val lineItems: List<OrderLineItemDto>? = null,
     val refunds: List<OrderRefundRefDto>? = null,
+    @Json(name = "meta_data") val metaData: List<MetaDataDto>? = null,
 )
 
 @JsonClass(generateAdapter = true)

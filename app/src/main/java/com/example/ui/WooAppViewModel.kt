@@ -668,7 +668,7 @@ class WooAppViewModel(
             _dashboardState.update { it.copy(metrics = instant, isLoading = false, error = null) }
             return
         }
-        loadDashboard(refresh = false)
+        loadDashboard(refresh = true)
     }
 
     fun loadDashboard(refresh: Boolean = true) {
@@ -707,7 +707,7 @@ class WooAppViewModel(
                         if (ordersSt.items.isEmpty() && ordersSt.searchQuery.isBlank() && ordersSt.statusFilter == "any") {
                             _ordersState.update {
                                 it.copy(
-                                    items = snapOrders,
+                                    items = snapOrders.take(100),
                                     totalItems = maxOf(it.totalItems, snapOrders.size),
                                     isLoading = false,
                                     error = null,
@@ -827,6 +827,46 @@ class WooAppViewModel(
                     onDone(null)
                 }
             }
+        }
+    }
+
+    fun updateOrderTrackingCode(
+        orderId: Long,
+        trackingCode: String,
+        existingMetaId: Long?,
+        onDone: (Order?) -> Unit,
+    ) {
+        val store = activeStore.value ?: return
+        viewModelScope.launch {
+            when (
+                val res = container.repository.updateOrderTrackingCode(
+                    store = store,
+                    orderId = orderId,
+                    trackingCode = trackingCode,
+                    existingMetaId = existingMetaId,
+                )
+            ) {
+                is AppResult.Success -> {
+                    _ordersState.update { st ->
+                        st.copy(items = st.items.map { if (it.id == orderId) res.data else it })
+                    }
+                    emitMessage(
+                        if (settings.value.language == AppLanguage.FA) "کد رهگیری پستی ذخیره شد."
+                        else "Postal tracking code saved."
+                    )
+                    onDone(res.data)
+                }
+                is AppResult.Error -> {
+                    emitMessage(res.error.message(settings.value.language))
+                    onDone(null)
+                }
+            }
+        }
+    }
+
+    fun updateTrackingSmsTemplate(template: String) {
+        viewModelScope.launch {
+            container.preferences.setTrackingSmsTemplate(template)
         }
     }
 

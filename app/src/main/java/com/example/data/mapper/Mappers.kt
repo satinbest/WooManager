@@ -48,6 +48,7 @@ fun OrderDto.toDomain(): Order {
     }
     val subtotalVal = mappedLines.fold(BigDecimal.ZERO) { acc, line -> acc + line.subtotal }
     val refundedSum = mappedRefunds.fold(BigDecimal.ZERO) { acc, r -> acc + r.total }
+    val (trackingCode, trackingMetaId) = com.example.domain.usecase.OrderTrackingHelper.extractTrackingMeta(metaData)
     return Order(
         id = id,
         number = number ?: id.toString(),
@@ -70,6 +71,8 @@ fun OrderDto.toDomain(): Order {
         lineItems = mappedLines,
         refunds = mappedRefunds,
         totalRefunded = refundedSum,
+        trackingCode = trackingCode,
+        trackingMetaId = trackingMetaId,
     )
 }
 

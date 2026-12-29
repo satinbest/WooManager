@@ -100,7 +100,8 @@ interface WooCommerceApi {
     @GET("products/{productId}/variations")
     suspend fun getVariations(
         @Path("productId") productId: Long,
-        @Query("per_page") perPage: Int = 50,
+        @Query("page") page: Int = 1,
+        @Query("per_page") perPage: Int = 100,
     ): Response<List<ProductVariationDto>>
 
     @POST("products/{productId}/variations")
@@ -122,6 +123,12 @@ interface WooCommerceApi {
         @Path("id") variationId: Long,
         @Query("force") force: Boolean = true,
     ): Response<ProductVariationDto>
+
+    @POST("products/{productId}/variations/batch")
+    suspend fun batchUpdateVariations(
+        @Path("productId") productId: Long,
+        @Body payload: Map<String, @JvmSuppressWildcards Any?>,
+    ): Response<Map<String, @JvmSuppressWildcards Any?>>
 
     // Categories, Tags, Attributes, Reviews, Shipping classes
     @GET("products/categories")

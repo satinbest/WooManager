@@ -113,6 +113,11 @@ sealed class AppError(
 }
 
 sealed interface AppResult<out T> {
-    data class Success<T>(val data: T, val totalItems: Int = 0, val totalPages: Int = 1) : AppResult<T>
+    data class Success<T>(
+        val data: T,
+        val totalItems: Int = 0,
+        val totalPages: Int = 1,
+        val hasTotalPagesHeader: Boolean = false,
+    ) : AppResult<T>
     data class Error(val error: AppError) : AppResult<Nothing>
 }

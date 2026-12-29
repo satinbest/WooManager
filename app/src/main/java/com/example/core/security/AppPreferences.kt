@@ -47,6 +47,7 @@ data class UserSettings(
     val invoiceShowStatus: Boolean = true,
     val invoiceShowCustomerNote: Boolean = true,
     val invoiceShowPaymentShipping: Boolean = true,
+    val trackingSmsTemplate: String = com.example.domain.usecase.OrderTrackingHelper.DEFAULT_SMS_TEMPLATE_FA,
 )
 
 class AppPreferences(private val context: Context) {
@@ -83,6 +84,7 @@ class AppPreferences(private val context: Context) {
         val INVOICE_SHOW_STATUS = booleanPreferencesKey("invoice_show_status")
         val INVOICE_SHOW_CUSTOMER_NOTE = booleanPreferencesKey("invoice_show_customer_note")
         val INVOICE_SHOW_PAYMENT_SHIPPING = booleanPreferencesKey("invoice_show_payment_shipping")
+        val TRACKING_SMS_TEMPLATE = stringPreferencesKey("tracking_sms_template")
     }
 
     val settingsFlow: Flow<UserSettings> = context.appPrefsDataStore.data.map { prefs ->
@@ -128,6 +130,9 @@ class AppPreferences(private val context: Context) {
             invoiceShowStatus = prefs[Keys.INVOICE_SHOW_STATUS] ?: true,
             invoiceShowCustomerNote = prefs[Keys.INVOICE_SHOW_CUSTOMER_NOTE] ?: true,
             invoiceShowPaymentShipping = prefs[Keys.INVOICE_SHOW_PAYMENT_SHIPPING] ?: true,
+            trackingSmsTemplate = prefs[Keys.TRACKING_SMS_TEMPLATE]
+                ?.takeIf { it.isNotBlank() }
+                ?: com.example.domain.usecase.OrderTrackingHelper.DEFAULT_SMS_TEMPLATE_FA,
         )
     }
 
@@ -247,5 +252,12 @@ class AppPreferences(private val context: Context) {
             prefs[Keys.INVOICE_SHOW_CUSTOMER_NOTE] = showCustomerNote
             prefs[Keys.INVOICE_SHOW_PAYMENT_SHIPPING] = showPaymentShipping
         }
+    }
+
+    suspend fun setTrackingSmsTemplate(template: String) {
+        val cleaned = template.trim().ifBlank {
+            com.example.domain.usecase.OrderTrackingHelper.DEFAULT_SMS_TEMPLATE_FA
+        }
+        context.appPrefsDataStore.edit { it[Keys.TRACKING_SMS_TEMPLATE] = cleaned }
     }
 }

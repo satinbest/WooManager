@@ -203,8 +203,14 @@ private suspend fun <T> executeApiCall(
             }
             val body = response.body() ?: return AppResult.Error(AppError.InvalidJson())
             val totalItems = response.headers()["X-WP-Total"]?.toIntOrNull() ?: 0
-            val totalPages = response.headers()["X-WP-TotalPages"]?.toIntOrNull() ?: 1
-            AppResult.Success(body, totalItems = totalItems, totalPages = totalPages)
+            val totalPagesHeader = response.headers()["X-WP-TotalPages"]?.toIntOrNull()
+            val totalPages = totalPagesHeader ?: 1
+            AppResult.Success(
+                data = body,
+                totalItems = totalItems,
+                totalPages = totalPages,
+                hasTotalPagesHeader = totalPagesHeader != null,
+            )
         } else {
             val rawError = runCatching { response.errorBody()?.string().orEmpty() }.getOrDefault("")
             val isHtml = contentType.contains("text/html", ignoreCase = true) ||
