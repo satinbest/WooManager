@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.woomanager.xkrvqp"
     minSdk = 26
     targetSdk = 37
-    versionCode = 13
-    versionName = "1.0.12"
+    versionCode = 14
+    versionName = "1.0.13"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -63,7 +63,22 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all { test ->
+        test.testLogging {
+          events(
+            org.gradle.api.tasks.testing.logging.TestLogEvent.FAILED,
+          )
+          exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+          showExceptions = true
+          showCauses = true
+          showStackTraces = true
+        }
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true

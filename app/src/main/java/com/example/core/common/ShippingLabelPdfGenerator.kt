@@ -64,6 +64,28 @@ data class LabelCellBounds(
     val height: Float get() = bottom - top
 }
 
+data class LabelPlacement(
+    val label: ShippingLabelData,
+    val cell: LabelCellBounds,
+    val translateX: Float,
+    val translateY: Float,
+    val scale: Float,
+)
+
+data class LabelPagePlan(
+    val pageNumber: Int,
+    val width: Int,
+    val height: Int,
+    val placements: List<LabelPlacement>,
+    val drawCutGuides: Boolean,
+)
+
+data class CutGuideLines(
+    val midX: Float,
+    val midY: Float,
+    val inset: Float,
+)
+
 /**
  * Generates crisp Persian RTL & English LTR shipping label PDFs in both
  * single-label A6 (105x148mm) and 4-up A4 (2x2 grid with dashed cut guides) formats,
@@ -189,6 +211,75 @@ object ShippingLabelPdfGenerator {
         )
     }
 
+    fun computeFourUpCutGuides(
+        pageWidth: Float = A4_WIDTH.toFloat(),
+        pageHeight: Float = A4_HEIGHT.toFloat(),
+        inset: Float = 8f,
+    ): CutGuideLines = CutGuideLines(
+        midX = pageWidth / 2f,
+        midY = pageHeight / 2f,
+        inset = inset,
+    )
+
+    fun computeLabelPlacement(
+        label: ShippingLabelData,
+        cell: LabelCellBounds,
+        sourceWidth: Float = A6_WIDTH.toFloat(),
+        sourceHeight: Float = A6_HEIGHT.toFloat(),
+    ): LabelPlacement {
+        val scale = minOf(cell.width / sourceWidth, cell.height / sourceHeight)
+        val dx = (cell.width - sourceWidth * scale) / 2f
+        val dy = (cell.height - sourceHeight * scale) / 2f
+        return LabelPlacement(
+            label = label,
+            cell = cell,
+            translateX = cell.left + dx,
+            translateY = cell.top + dy,
+            scale = scale,
+        )
+    }
+
+    fun planLabelPages(
+        labels: List<ShippingLabelData>,
+        fourUpA4: Boolean,
+    ): List<LabelPagePlan> {
+        require(labels.isNotEmpty()) { "At least one shipping label is required" }
+        return if (fourUpA4) {
+            val isRtl = labels.first().language == AppLanguage.FA
+            val cells = computeFourUpCells(isRtl = isRtl)
+            labels.chunked(4).mapIndexed { sheetIdx, sheetLabels ->
+                LabelPagePlan(
+                    pageNumber = sheetIdx + 1,
+                    width = A4_WIDTH,
+                    height = A4_HEIGHT,
+                    placements = sheetLabels.mapIndexed { slotIdx, label ->
+                        computeLabelPlacement(label, cells[slotIdx])
+                    },
+                    drawCutGuides = true,
+                )
+            }
+        } else {
+            val fullA6Cell = LabelCellBounds(0f, 0f, A6_WIDTH.toFloat(), A6_HEIGHT.toFloat())
+            labels.mapIndexed { idx, label ->
+                LabelPagePlan(
+                    pageNumber = idx + 1,
+                    width = A6_WIDTH,
+                    height = A6_HEIGHT,
+                    placements = listOf(
+                        LabelPlacement(
+                            label = label,
+                            cell = fullA6Cell,
+                            translateX = 0f,
+                            translateY = 0f,
+                            scale = 1f,
+                        )
+                    ),
+                    drawCutGuides = false,
+                )
+            }
+        }
+    }
+
     fun generateLabelsPdfFile(
         context: Context,
         labels: List<ShippingLabelData>,
@@ -198,14 +289,12 @@ object ShippingLabelPdfGenerator {
             labels.size,
         ),
     ): File {
-        require(labels.isNotEmpty()) { "At least one shipping label is required" }
+        val pagePlans = planLabelPages(labels, fourUpA4)
         val dir = File(context.cacheDir, "invoices").apply { mkdirs() }
         dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(25)?.forEach {
             runCatching { it.delete() }
         }
-        val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").let {
-            if (it.lowercase().endsWith(".pdf")) it else "$it.pdf"
-        }
+        val safeName = InvoicePdfGenerator.sanitizePdfFileName(fileName, "Labels.pdf")
         val outputFile = File(dir, safeName)
 
         val regularTf = InvoicePdfGenerator.loadFont(context, R.font.vazirmatn_regular, Typeface.NORMAL)
@@ -215,37 +304,25 @@ object ShippingLabelPdfGenerator {
         val renderer = ShippingLabelRenderer(regularTf, mediumTf, boldTf)
         val doc = PdfDocument()
         try {
-            if (fourUpA4) {
-                val isRtl = labels.first().language == AppLanguage.FA
-                val cells = computeFourUpCells(isRtl = isRtl)
-                labels.chunked(4).forEachIndexed { sheetIdx, sheetLabels ->
-                    val pageInfo = PdfDocument.PageInfo.Builder(A4_WIDTH, A4_HEIGHT, sheetIdx + 1).create()
-                    val page = doc.startPage(pageInfo)
-                    val canvas = page.canvas
+            pagePlans.forEach { plan ->
+                val pageInfo = PdfDocument.PageInfo.Builder(plan.width, plan.height, plan.pageNumber).create()
+                val page = doc.startPage(pageInfo)
+                val canvas = page.canvas
+                if (plan.drawCutGuides) {
                     drawFourUpCutGuides(canvas)
-                    sheetLabels.forEachIndexed { slotIdx, label ->
-                        val cell = cells[slotIdx]
+                }
+                plan.placements.forEach { placement ->
+                    if (placement.scale == 1f && placement.translateX == 0f && placement.translateY == 0f) {
+                        renderer.drawSingleA6Label(canvas, placement.label)
+                    } else {
                         canvas.save()
-                        canvas.translate(cell.left, cell.top)
-                        val scaleX = cell.width / A6_WIDTH.toFloat()
-                        val scaleY = cell.height / A6_HEIGHT.toFloat()
-                        val scale = minOf(scaleX, scaleY)
-                        val dx = (cell.width - A6_WIDTH * scale) / 2f
-                        val dy = (cell.height - A6_HEIGHT * scale) / 2f
-                        canvas.translate(dx, dy)
-                        canvas.scale(scale, scale)
-                        renderer.drawSingleA6Label(canvas, label)
+                        canvas.translate(placement.translateX, placement.translateY)
+                        canvas.scale(placement.scale, placement.scale)
+                        renderer.drawSingleA6Label(canvas, placement.label)
                         canvas.restore()
                     }
-                    doc.finishPage(page)
                 }
-            } else {
-                labels.forEachIndexed { idx, label ->
-                    val pageInfo = PdfDocument.PageInfo.Builder(A6_WIDTH, A6_HEIGHT, idx + 1).create()
-                    val page = doc.startPage(pageInfo)
-                    renderer.drawSingleA6Label(page.canvas, label)
-                    doc.finishPage(page)
-                }
+                doc.finishPage(page)
             }
             FileOutputStream(outputFile).use { out ->
                 doc.writeTo(out)
@@ -257,16 +334,15 @@ object ShippingLabelPdfGenerator {
     }
 
     private fun drawFourUpCutGuides(canvas: Canvas) {
+        val guides = computeFourUpCutGuides()
         val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 0.7f
             color = COLOR_GUIDE
             pathEffect = DashPathEffect(floatArrayOf(5f, 4f), 0f)
         }
-        val midX = A4_WIDTH / 2f
-        val midY = A4_HEIGHT / 2f
-        canvas.drawLine(midX, 8f, midX, A4_HEIGHT - 8f, guidePaint)
-        canvas.drawLine(8f, midY, A4_WIDTH - 8f, midY, guidePaint)
+        canvas.drawLine(guides.midX, guides.inset, guides.midX, A4_HEIGHT - guides.inset, guidePaint)
+        canvas.drawLine(guides.inset, guides.midY, A4_WIDTH - guides.inset, guides.midY, guidePaint)
     }
 
     private class ShippingLabelRenderer(

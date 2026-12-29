@@ -274,6 +274,12 @@ object InvoicePdfGenerator {
         return outputFile
     }
 
+    fun sanitizePdfFileName(fileName: String, fallback: String = "Invoices.pdf"): String {
+        val cleaned = fileName.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_").trim('_', '.')
+        val base = cleaned.ifBlank { fallback.removeSuffix(".pdf").ifBlank { "Invoices" } }
+        return if (base.lowercase().endsWith(".pdf")) base else "$base.pdf"
+    }
+
     fun generateCombinedPdfFile(
         context: Context,
         invoices: List<InvoiceData>,
@@ -284,9 +290,7 @@ object InvoicePdfGenerator {
         dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(25)?.forEach {
             runCatching { it.delete() }
         }
-        val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").let {
-            if (it.lowercase().endsWith(".pdf")) it else "$it.pdf"
-        }
+        val safeName = sanitizePdfFileName(fileName)
         val outputFile = File(dir, safeName)
 
         val regularTf = loadFont(context, R.font.vazirmatn_regular, Typeface.NORMAL)

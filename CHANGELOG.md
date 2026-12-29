@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.13 (2026-12-29)
+- رفع خطای اجرای تست‌های واحد در GitHub Actions (`IllegalStateException: document is closed!` ناشی از نبود پیاده‌سازی بومی `PdfDocument` در Robolectric SDK 36).
+- انتقال منطق چیدمان و محاسبه صفحات برچسب پستی و پاک‌سازی نام فایل PDF به توابع خالص (`planLabelPages`، `computeLabelPlacement`، `computeFourUpCutGuides` و `InvoicePdfGenerator.sanitizePdfFileName`) و استفاده مستقیم از آن‌ها در رندرر و تست‌های واحد `OrdersBulkAndPdfTest`.
+- افزودن تنظیم `testLogging` در `app/build.gradle.kts` برای چاپ کامل خطاها و stack trace تست‌های ناموفق در خروجی Gradle.
+- افزودن آپلود خودکار گزارش تست‌های واحد (`app/build/reports/tests`) به عنوان artifact در GitHub Actions در صورت شکست (`if: failure()`).
+- افزایش شماره نسخه به `versionCode = 14` / `versionName = "1.0.13"`.
+
 ## 1.0.12 (2026-12-29)
 - افزودن حالت انتخاب چندتایی (Multi-select) به لیست سفارش‌ها با لمس طولانی روی کارت سفارش یا دکمه انتخاب در نوار بالایی، همراه با نوار انتخاب زمینه، دکمه انتخاب همه/پاک‌سازی، پشتیبانی از دکمه بازگشت و بازنشانی خودکار هنگام تغییر فروشگاه.
 - افزودن تغییر وضعیت گروهی سفارش‌ها با دیالوگ تأیید، نمایش شماره سفارش‌های انتخاب‌شده، هشدار ارسال ایمیل به مشتری، ارسال به صورت بسته‌های ۱۰۰تایی (`orders/batch`) و دیالوگ گزارش خطا با امکان تلاش مجدد فقط برای موارد ناموفق.

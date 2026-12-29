@@ -407,24 +407,45 @@ class OrdersBulkAndPdfTest {
     }
 
     @Test
-    fun shippingLabels_guardEmptyListAndComputeA6AndFourUpDimensions() {
-        var threwForEmpty = false
+    fun sanitizePdfFileName_cleansInvalidCharsAndEnsuresPdfExtension() {
+        assertEquals(
+            "Labels_4up.pdf",
+            InvoicePdfGenerator.sanitizePdfFileName("  Labels/4up  "),
+        )
+        assertEquals(
+            "Invoices-10.pdf",
+            InvoicePdfGenerator.sanitizePdfFileName("Invoices-10.pdf"),
+        )
+        assertEquals(
+            "Invoices.pdf",
+            InvoicePdfGenerator.sanitizePdfFileName("///..."),
+        )
+        assertEquals(
+            "Labels.pdf",
+            InvoicePdfGenerator.sanitizePdfFileName("   ", fallback = "Labels.pdf"),
+        )
+    }
+
+    @Test
+    fun shippingLabels_planLabelPages_a6AndFourUpA4RtlAndLtr() {
+        var threwForEmptyPlan = false
+        try {
+            ShippingLabelPdfGenerator.planLabelPages(emptyList(), fourUpA4 = true)
+        } catch (_: IllegalArgumentException) {
+            threwForEmptyPlan = true
+        }
+        assertTrue(threwForEmptyPlan)
+
+        var threwForEmptyGenerate = false
         try {
             ShippingLabelPdfGenerator.generateLabelsPdfFile(context, emptyList(), fourUpA4 = true)
         } catch (_: IllegalArgumentException) {
-            threwForEmpty = true
+            threwForEmptyGenerate = true
         }
-        assertTrue(threwForEmpty)
+        assertTrue(threwForEmptyGenerate)
 
-        // Verify A6 and A4 dimensions (72 DPI)
-        assertEquals(298, ShippingLabelPdfGenerator.A6_WIDTH)
-        assertEquals(420, ShippingLabelPdfGenerator.A6_HEIGHT)
-        assertEquals(InvoicePdfGenerator.PAGE_WIDTH, ShippingLabelPdfGenerator.A4_WIDTH)
-        assertEquals(InvoicePdfGenerator.PAGE_HEIGHT, ShippingLabelPdfGenerator.A4_HEIGHT)
-
-        // 5 labels => 5 A6 pages or 2 A4 4-up sheets (4 + 1)
         val orders = (1L..5L).map { makeOrder(it, number = "200$it", trackingCode = "TRK00$it") }
-        val labels = orders.map {
+        val faLabels = orders.map {
             ShippingLabelPdfGenerator.buildLabelData(
                 order = it,
                 store = sampleStore,
@@ -434,21 +455,65 @@ class OrdersBulkAndPdfTest {
                 convertIrrToToman = true,
             )
         }
-        val fourUpSheets = labels.chunked(4)
-        assertEquals(2, fourUpSheets.size)
-        assertEquals(4, fourUpSheets[0].size)
-        assertEquals(1, fourUpSheets[1].size)
-        assertEquals("TRK005", fourUpSheets[1].first().trackingCode)
 
-        // Each scaled A6 cell fits cleanly inside A4 with aspect ratio preserved
-        val cells = ShippingLabelPdfGenerator.computeFourUpCells(isRtl = true)
-        cells.forEach { cell ->
-            val scale = minOf(
-                cell.width / ShippingLabelPdfGenerator.A6_WIDTH.toFloat(),
-                cell.height / ShippingLabelPdfGenerator.A6_HEIGHT.toFloat(),
-            )
-            assertTrue(ShippingLabelPdfGenerator.A6_WIDTH * scale <= cell.width + 0.01f)
-            assertTrue(ShippingLabelPdfGenerator.A6_HEIGHT * scale <= cell.height + 0.01f)
+        // A6 single-label plan: 5 pages of 298x420 without cut guides
+        val a6Plan = ShippingLabelPdfGenerator.planLabelPages(faLabels, fourUpA4 = false)
+        assertEquals(5, a6Plan.size)
+        a6Plan.forEachIndexed { idx, page ->
+            assertEquals(idx + 1, page.pageNumber)
+            assertEquals(ShippingLabelPdfGenerator.A6_WIDTH, page.width)
+            assertEquals(ShippingLabelPdfGenerator.A6_HEIGHT, page.height)
+            assertFalse(page.drawCutGuides)
+            assertEquals(1, page.placements.size)
+            assertEquals(1f, page.placements.first().scale, 0.0001f)
+            assertEquals(0f, page.placements.first().translateX, 0.0001f)
+            assertEquals(0f, page.placements.first().translateY, 0.0001f)
+            assertEquals("TRK00${idx + 1}", page.placements.first().label.trackingCode)
         }
+
+        // 4-up A4 RTL plan: 5 labels -> 2 A4 sheets (4 + 1), TR -> TL -> BR -> BL
+        val fourUpRtl = ShippingLabelPdfGenerator.planLabelPages(faLabels, fourUpA4 = true)
+        assertEquals(2, fourUpRtl.size)
+        assertEquals(1, fourUpRtl[0].pageNumber)
+        assertEquals(2, fourUpRtl[1].pageNumber)
+        assertTrue(fourUpRtl.all { it.width == ShippingLabelPdfGenerator.A4_WIDTH && it.height == ShippingLabelPdfGenerator.A4_HEIGHT && it.drawCutGuides })
+        assertEquals(4, fourUpRtl[0].placements.size)
+        assertEquals(1, fourUpRtl[1].placements.size)
+        assertEquals("TRK005", fourUpRtl[1].placements.first().label.trackingCode)
+        // RTL: slot 0 (TR) is to the right of slot 1 (TL)
+        assertTrue(fourUpRtl[0].placements[0].translateX > fourUpRtl[0].placements[1].translateX)
+        // Single label on sheet 2 starts at Top-Right cell
+        assertEquals(fourUpRtl[0].placements[0].cell, fourUpRtl[1].placements[0].cell)
+
+        // Every placed label fits inside its cell with aspect ratio preserved
+        fourUpRtl.flatMap { it.placements }.forEach { placement ->
+            val drawnW = ShippingLabelPdfGenerator.A6_WIDTH * placement.scale
+            val drawnH = ShippingLabelPdfGenerator.A6_HEIGHT * placement.scale
+            assertTrue(placement.translateX >= placement.cell.left - 0.01f)
+            assertTrue(placement.translateY >= placement.cell.top - 0.01f)
+            assertTrue(placement.translateX + drawnW <= placement.cell.right + 0.01f)
+            assertTrue(placement.translateY + drawnH <= placement.cell.bottom + 0.01f)
+        }
+
+        // 4-up A4 LTR plan: slot 0 (TL) is to the left of slot 1 (TR)
+        val enLabels = orders.take(2).map {
+            ShippingLabelPdfGenerator.buildLabelData(
+                order = it,
+                store = sampleStore,
+                sellerProfile = sellerProfile,
+                calendarType = CalendarType.GREGORIAN,
+                language = AppLanguage.EN,
+                convertIrrToToman = false,
+            )
+        }
+        val fourUpLtr = ShippingLabelPdfGenerator.planLabelPages(enLabels, fourUpA4 = true)
+        assertEquals(1, fourUpLtr.size)
+        assertTrue(fourUpLtr[0].placements[0].translateX < fourUpLtr[0].placements[1].translateX)
+
+        // Cut guide geometry matches exact A4 center
+        val guides = ShippingLabelPdfGenerator.computeFourUpCutGuides()
+        assertEquals(ShippingLabelPdfGenerator.A4_WIDTH / 2f, guides.midX, 0.01f)
+        assertEquals(ShippingLabelPdfGenerator.A4_HEIGHT / 2f, guides.midY, 0.01f)
+        assertTrue(guides.inset > 0f && guides.inset < guides.midX && guides.inset < guides.midY)
     }
 }

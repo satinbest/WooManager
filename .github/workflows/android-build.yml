@@ -33,6 +33,14 @@ jobs:
       - name: Run Unit Tests
         run: ./gradlew :app:testDebugUnitTest
 
+      - name: Upload unit test report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: app/build/reports/tests
+          if-no-files-found: ignore
+
       - name: Cache persistent debug keystore
         if: ${{ env.HAS_KEYSTORE_SECRET != 'true' }}
         env:
