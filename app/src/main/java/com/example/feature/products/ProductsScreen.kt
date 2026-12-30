@@ -115,11 +115,18 @@ fun ProductEditorScreen(
     val isFa = settings.language == AppLanguage.FA
     val canWrite = store?.canWrite != false
     val scope = rememberCoroutineScope()
-    val isNew = productId == null || productId == 0L
+    val currentTarget = ProductEditorTarget(store?.id, productId)
+    val isNew = currentTarget.isNew
 
-    var isLoading by remember { mutableStateOf(!isNew) }
-    var loadError by remember { mutableStateOf<com.example.core.common.AppError?>(null) }
-    var loadedSuccessfully by remember { mutableStateOf(isNew) }
+    var session by remember {
+        mutableStateOf(
+            ProductEditorSessionState(
+                target = ProductEditorTarget(storeId = null, productId = productId),
+                isLoading = !isNew,
+                loadedSuccessfully = isNew,
+            ),
+        )
+    }
     var retryToken by remember { mutableIntStateOf(0) }
     var isSaving by remember { mutableStateOf(false) }
     var isUploadingMedia by remember { mutableStateOf(false) }
@@ -129,18 +136,38 @@ fun ProductEditorScreen(
     var showDiscardConfirm by remember { mutableStateOf(false) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
 
-    var form by remember { mutableStateOf(ProductEditorForm()) }
-    var baselineForm by remember { mutableStateOf(ProductEditorForm()) }
     var variations by remember { mutableStateOf<List<ProductVariation>>(emptyList()) }
     var isLoadingVariations by remember { mutableStateOf(false) }
     var variationsError by remember { mutableStateOf<String?>(null) }
+    var variationsRequestToken by remember { mutableIntStateOf(0) }
     var showAddVariationDialog by remember { mutableStateOf(false) }
     var isSavingVariation by remember { mutableStateOf(false) }
     var pendingDeleteVariation by remember { mutableStateOf<ProductVariation?>(null) }
     var deletingVariationId by remember { mutableStateOf<Long?>(null) }
 
-    val isDirty = form != baselineForm
+    val saveGate = remember { SubmissionGate() }
+    val saveVariationGate = remember { SubmissionGate() }
+    val deleteVariationGate = remember { SubmissionGate() }
+    val mediaUploadGate = remember { SubmissionGate() }
+
+    val form = session.form
+    val isDirty = session.isDirty
     val validation = remember(form, isFa) { validateProductForm(form, isFa) }
+
+    fun liveEditorTarget(): ProductEditorTarget =
+        if (store?.id == session.target.storeId) session.target else ProductEditorTarget(store?.id, null)
+
+    fun emitMutationBlockedMessage(sameTarget: Boolean) {
+        val msg = when {
+            !sameTarget -> if (isFa) "فروشگاه یا محصول فعال تغییر کرده است؛ عملیات لغو شد."
+            else "Active store or product changed; action cancelled."
+            !isOnline -> if (isFa) "اتصال اینترنت قطع است؛ امکان ذخیره یا تغییر وجود ندارد."
+            else "You are offline; changes cannot be saved right now."
+            else -> if (isFa) "دسترسی نوشتن برای این فروشگاه فعال نیست."
+            else "Write permission is required for this store."
+        }
+        viewModel.emitMessage(msg)
+    }
 
     fun handleNavigateBack() {
         if (isDirty && !isSaving) {
@@ -155,23 +182,39 @@ fun ProductEditorScreen(
     }
 
     fun loadProductVariations(activeStore: com.example.domain.model.StoreConnection, targetProductId: Long) {
+        val reqTarget = ProductEditorTarget(activeStore.id, targetProductId)
+        val reqToken = ++variationsRequestToken
+        isLoadingVariations = true
+        variationsError = null
         scope.launch {
-            isLoadingVariations = true
-            variationsError = null
-            when (val varRes = viewModel.container.repository.getVariations(activeStore, targetProductId)) {
-                is AppResult.Success -> {
-                    if (store?.id == activeStore.id) variations = varRes.data
+            try {
+                when (val varRes = viewModel.container.repository.getVariations(activeStore, targetProductId)) {
+                    is AppResult.Success -> {
+                        if (variationsRequestToken == reqToken && liveEditorTarget() == reqTarget) {
+                            variations = varRes.data
+                        }
+                    }
+                    is AppResult.Error -> {
+                        if (variationsRequestToken == reqToken && liveEditorTarget() == reqTarget) {
+                            variationsError = varRes.error.message(settings.language)
+                        }
+                    }
                 }
-                is AppResult.Error -> {
-                    if (store?.id == activeStore.id) variationsError = varRes.error.message(settings.language)
+            } finally {
+                if (variationsRequestToken == reqToken && liveEditorTarget() == reqTarget) {
+                    isLoadingVariations = false
                 }
             }
-            isLoadingVariations = false
         }
     }
 
     fun handleLocalImageUpload(uri: Uri) {
         val active = store ?: return
+        val originTarget = ProductEditorTarget(active.id, productId)
+        if (!canExecuteProductMutation(originTarget, liveEditorTarget(), isOnline, active.canWrite)) {
+            emitMutationBlockedMessage(sameTarget = originTarget == liveEditorTarget())
+            return
+        }
         if (!active.canUploadWpMedia) {
             viewModel.emitMessage(
                 if (isFa) "برای آپلود مستقیم تصویر، WordPress Application Password را در تنظیمات فروشگاه ثبت کنید."
@@ -179,35 +222,45 @@ fun ProductEditorScreen(
             )
             return
         }
+        val uploadToken = mediaUploadGate.tryAcquire() ?: return
+        isUploadingMedia = true
+        mediaUploadError = null
         scope.launch {
-            isUploadingMedia = true
-            mediaUploadError = null
-            val compressed = ExternalActions.compressImageToJpeg(context, uri)
-            if (compressed == null) {
-                val msg = if (isFa) "خطا در فشرده‌سازی تصویر." else "Failed to compress image."
-                mediaUploadError = msg
-                viewModel.emitMessage(msg)
-                isUploadingMedia = false
-                return@launch
-            }
-            when (
-                val res = viewModel.container.repository.uploadImageToWordPress(
-                    active,
-                    compressed,
-                    "product_${System.currentTimeMillis()}.jpg",
-                )
-            ) {
-                is AppResult.Success -> {
-                    form = form.copy(images = form.images + res.data)
-                    viewModel.emitMessage(if (isFa) "تصویر با موفقیت آپلود شد." else "Image uploaded.")
-                }
-                is AppResult.Error -> {
-                    val msg = res.error.message(settings.language)
+            try {
+                val compressed = ExternalActions.compressImageToJpeg(context, uri)
+                if (liveEditorTarget() != originTarget) return@launch
+                if (compressed == null) {
+                    val msg = if (isFa) "خطا در فشرده‌سازی تصویر." else "Failed to compress image."
                     mediaUploadError = msg
                     viewModel.emitMessage(msg)
+                    return@launch
+                }
+                when (
+                    val res = viewModel.container.repository.uploadImageToWordPress(
+                        active,
+                        compressed,
+                        "product_${System.currentTimeMillis()}.jpg",
+                    )
+                ) {
+                    is AppResult.Success -> {
+                        if (liveEditorTarget() == originTarget) {
+                            session = editForm(session, session.form.copy(images = session.form.images + res.data))
+                            viewModel.emitMessage(if (isFa) "تصویر با موفقیت آپلود شد." else "Image uploaded.")
+                        }
+                    }
+                    is AppResult.Error -> {
+                        if (liveEditorTarget() == originTarget) {
+                            val msg = res.error.message(settings.language)
+                            mediaUploadError = msg
+                            viewModel.emitMessage(msg)
+                        }
+                    }
+                }
+            } finally {
+                if (mediaUploadGate.release(uploadToken)) {
+                    isUploadingMedia = false
                 }
             }
-            isUploadingMedia = false
         }
     }
 
@@ -234,57 +287,71 @@ fun ProductEditorScreen(
 
     LaunchedEffect(productId, store?.id, retryToken) {
         val active = store ?: return@LaunchedEffect
-        // Reset state on store or product switch so stale data never leaks.
-        variations = emptyList()
-        variationsError = null
-        mediaUploadError = null
-        showAddVariationDialog = false
-        pendingDeleteVariation = null
-        deletingVariationId = null
-        showDiscardConfirm = false
+        val expectedTarget = ProductEditorTarget(active.id, productId)
+        val isTargetSwitch = session.target != expectedTarget
+        session = beginTargetLoad(session, expectedTarget)
+        val expectedGeneration = session.generation
 
-        if (isNew) {
-            val blank = ProductEditorForm()
-            form = blank
-            baselineForm = blank
-            loadedSuccessfully = true
-            isLoading = false
-            return@LaunchedEffect
+        if (isTargetSwitch) {
+            // Reset transient UI state and in-flight gates on store/product switch so stale responses never leak.
+            variationsRequestToken++
+            variations = emptyList()
+            isLoadingVariations = false
+            variationsError = null
+            mediaUploadError = null
+            showDeleteConfirm = false
+            showAddImageUrlDialog = false
+            showAddVariationDialog = false
+            pendingDeleteVariation = null
+            deletingVariationId = null
+            showDiscardConfirm = false
+            saveGate.reset()
+            saveVariationGate.reset()
+            deleteVariationGate.reset()
+            mediaUploadGate.reset()
+            isSaving = false
+            isSavingVariation = false
+            isUploadingMedia = false
         }
 
-        val targetId = productId ?: return@LaunchedEffect
-        loadError = null
-        isLoading = true
-        loadedSuccessfully = false
+        val targetId = expectedTarget.normalizedProductId ?: return@LaunchedEffect
 
-        viewModel.container.repository.getCachedProduct(active.id, targetId)?.let { cached ->
-            val snapshot = ProductEditorForm.fromProduct(cached)
-            form = snapshot
-            baselineForm = snapshot
-            loadedSuccessfully = true
-            isLoading = false
+        if (!session.hasRemoteSnapshot && !session.isDirty) {
+            viewModel.container.repository.getCachedProduct(active.id, targetId)?.let { cached ->
+                val snapshot = ProductEditorForm.fromProduct(cached)
+                session = applyCachedSnapshot(session, expectedTarget, expectedGeneration, snapshot)
+            }
         }
+
         when (val res = viewModel.container.repository.getProduct(active, targetId)) {
             is AppResult.Success -> {
-                if (store?.id != active.id) return@LaunchedEffect
+                if (liveEditorTarget() != expectedTarget ||
+                    session.generation != expectedGeneration
+                ) return@LaunchedEffect
+                val wasDirty = session.isDirty
                 val snapshot = ProductEditorForm.fromProduct(res.data)
-                form = snapshot
-                baselineForm = snapshot
-                loadError = null
-                loadedSuccessfully = true
+                session = applyRemoteSnapshot(session, expectedTarget, expectedGeneration, snapshot)
+                if (wasDirty) {
+                    viewModel.emitMessage(
+                        if (isFa) "نسخه جدیدتری از سرور دریافت شد؛ تغییرات ذخیره‌نشده شما حفظ شد."
+                        else "Newer server data arrived; your unsaved edits were preserved.",
+                    )
+                }
                 if (res.data.type == "variable") {
                     loadProductVariations(active, res.data.id)
                 }
             }
             is AppResult.Error -> {
-                if (store?.id != active.id) return@LaunchedEffect
-                loadError = res.error
-                if (!loadedSuccessfully) {
+                if (liveEditorTarget() != expectedTarget ||
+                    session.generation != expectedGeneration
+                ) return@LaunchedEffect
+                val hadData = session.loadedSuccessfully
+                session = applyLoadError(session, expectedTarget, expectedGeneration, res.error)
+                if (!hadData) {
                     viewModel.emitMessage(res.error.message(settings.language))
                 }
             }
         }
-        isLoading = false
     }
 
     ProductEditorContent(
@@ -293,9 +360,9 @@ fun ProductEditorScreen(
         form = form,
         validation = validation,
         isDirty = isDirty,
-        isLoading = isLoading,
-        loadedSuccessfully = loadedSuccessfully,
-        loadError = loadError,
+        isLoading = session.isLoading,
+        loadedSuccessfully = session.loadedSuccessfully,
+        loadError = session.loadError,
         isSaving = isSaving,
         isUploadingMedia = isUploadingMedia,
         mediaUploadError = mediaUploadError,
@@ -310,25 +377,44 @@ fun ProductEditorScreen(
         language = settings.language,
         isOnline = isOnline,
         canWrite = canWrite,
-        onFormChange = { form = it },
+        onFormChange = { session = editForm(session, it) },
         onBack = ::handleNavigateBack,
         onRetryLoad = { retryToken++ },
         onSave = {
             val active = store ?: return@ProductEditorContent
-            if (isSaving || validation.hasBlockingError || !isOnline || !canWrite) return@ProductEditorContent
+            val originTarget = ProductEditorTarget(active.id, productId)
+            if (validation.hasBlockingError) return@ProductEditorContent
+            if (!canExecuteProductMutation(originTarget, liveEditorTarget(), isOnline, active.canWrite)) {
+                emitMutationBlockedMessage(sameTarget = originTarget == liveEditorTarget())
+                return@ProductEditorContent
+            }
+            // Acquire synchronously before launching so rapid double-taps cannot dispatch duplicate writes.
+            val saveToken = saveGate.tryAcquire() ?: return@ProductEditorContent
+            isSaving = true
+            val submittedForm = session.form
+            val submittedPayload = buildProductSavePayload(submittedForm)
             scope.launch {
-                isSaving = true
-                val payload = buildProductSavePayload(form)
-                when (val res = viewModel.container.repository.saveProduct(active, productId, payload)) {
-                    is AppResult.Success -> {
-                        baselineForm = form
-                        viewModel.emitMessage(if (isFa) "محصول با موفقیت ذخیره شد." else "Product saved.")
-                        viewModel.loadProducts(page = 1, refresh = true)
-                        onBack()
+                try {
+                    when (val res = viewModel.container.repository.saveProduct(active, productId, submittedPayload)) {
+                        is AppResult.Success -> {
+                            if (liveEditorTarget() == originTarget) {
+                                session = applySaveSuccess(session, originTarget, submittedForm)
+                                viewModel.emitMessage(if (isFa) "محصول با موفقیت ذخیره شد." else "Product saved.")
+                                viewModel.loadProducts(page = 1, refresh = true)
+                                onBack()
+                            }
+                        }
+                        is AppResult.Error -> {
+                            if (liveEditorTarget() == originTarget) {
+                                viewModel.emitMessage(res.error.message(settings.language))
+                            }
+                        }
                     }
-                    is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
+                } finally {
+                    if (saveGate.release(saveToken)) {
+                        isSaving = false
+                    }
                 }
-                isSaving = false
             }
         },
         onRequestDeleteProduct = { showDeleteConfirm = true },
@@ -344,7 +430,7 @@ fun ProductEditorScreen(
         onRequestDeleteVariation = { pendingDeleteVariation = it },
         onRetryVariations = {
             val active = store ?: return@ProductEditorContent
-            val targetId = productId ?: return@ProductEditorContent
+            val targetId = currentTarget.normalizedProductId ?: return@ProductEditorContent
             loadProductVariations(active, targetId)
         },
     )
@@ -360,6 +446,7 @@ fun ProductEditorScreen(
         )
     }
 
+    val deleteDialogTarget = remember(showDeleteConfirm) { currentTarget }
     if (showDeleteConfirm && !isNew && productId != null) {
         ConfirmActionDialog(
             title = if (isFa) "حذف محصول" else "Delete Product",
@@ -368,12 +455,19 @@ fun ProductEditorScreen(
             isDestructive = true,
             onConfirm = {
                 showDeleteConfirm = false
+                val liveTarget = liveEditorTarget()
+                val liveCanWrite = store?.canWrite != false
+                if (!canExecuteVariationMutation(deleteDialogTarget, liveTarget, isOnline, liveCanWrite)) {
+                    emitMutationBlockedMessage(sameTarget = deleteDialogTarget == liveTarget)
+                    return@ConfirmActionDialog
+                }
                 viewModel.deleteProduct(productId, onBack)
             },
             onDismiss = { showDeleteConfirm = false },
         )
     }
 
+    val imageDialogTarget = remember(showAddImageUrlDialog) { currentTarget }
     if (showAddImageUrlDialog) {
         AddImageUrlDialog(
             existingImages = form.images,
@@ -381,68 +475,123 @@ fun ProductEditorScreen(
             strings = strings,
             onDismiss = { showAddImageUrlDialog = false },
             onAddImage = { newImage ->
-                form = form.copy(images = form.images + newImage)
+                if (liveEditorTarget() == imageDialogTarget) {
+                    session = editForm(session, session.form.copy(images = session.form.images + newImage))
+                }
                 showAddImageUrlDialog = false
             },
         )
     }
 
     val activeStore = store
+    val addVarOrigin = remember(showAddVariationDialog) {
+        Pair(activeStore, ProductEditorTarget(activeStore?.id, productId))
+    }
     if (showAddVariationDialog && !isNew && productId != null && activeStore != null) {
+        val (dialogStore, dialogTarget) = addVarOrigin
+        val liveCanSaveVar = dialogStore != null &&
+            canExecuteVariationMutation(dialogTarget, currentTarget, isOnline, canWrite)
         AddVariationDialog(
             currency = activeStore.currencyCode,
             isFa = isFa,
             isSaving = isSavingVariation,
             strings = strings,
+            confirmEnabled = liveCanSaveVar,
             onDismiss = { showAddVariationDialog = false },
             onConfirm = { varSku, varPrice, varQty ->
-                if (isSavingVariation) return@AddVariationDialog
+                val liveTarget = liveEditorTarget()
+                val liveCanWrite = store?.canWrite != false
+                val targetStore = dialogStore
+                if (targetStore == null || !canExecuteVariationMutation(dialogTarget, liveTarget, isOnline, liveCanWrite)) {
+                    emitMutationBlockedMessage(sameTarget = dialogTarget == liveTarget)
+                    if (dialogTarget != liveTarget) showAddVariationDialog = false
+                    return@AddVariationDialog
+                }
+                val token = saveVariationGate.tryAcquire() ?: return@AddVariationDialog
+                isSavingVariation = true
                 scope.launch {
-                    isSavingVariation = true
-                    val payload = mutableMapOf<String, Any?>(
-                        "sku" to varSku,
-                        "regular_price" to varPrice,
-                    )
-                    if (varQty != null) {
-                        payload["manage_stock"] = true
-                        payload["stock_quantity"] = varQty
-                    }
-                    when (val res = viewModel.container.repository.saveVariation(activeStore, productId, null, payload)) {
-                        is AppResult.Success -> {
-                            variations = variations + res.data
-                            showAddVariationDialog = false
+                    try {
+                        val payload = mutableMapOf<String, Any?>(
+                            "sku" to varSku,
+                            "regular_price" to varPrice,
+                        )
+                        if (varQty != null) {
+                            payload["manage_stock"] = true
+                            payload["stock_quantity"] = varQty
                         }
-                        is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
+                        when (val res = viewModel.container.repository.saveVariation(targetStore, productId, null, payload)) {
+                            is AppResult.Success -> {
+                                if (liveEditorTarget() == dialogTarget) {
+                                    variations = variations + res.data
+                                    showAddVariationDialog = false
+                                }
+                            }
+                            is AppResult.Error -> {
+                                if (liveEditorTarget() == dialogTarget) {
+                                    viewModel.emitMessage(res.error.message(settings.language))
+                                }
+                            }
+                        }
+                    } finally {
+                        if (saveVariationGate.release(token)) {
+                            isSavingVariation = false
+                        }
                     }
-                    isSavingVariation = false
                 }
             },
         )
     }
 
     val deleteTarget = pendingDeleteVariation
+    val deleteVarOrigin = remember(deleteTarget?.id) {
+        Pair(activeStore, ProductEditorTarget(activeStore?.id, productId))
+    }
     if (deleteTarget != null && !isNew && productId != null && activeStore != null) {
+        val (dialogStore, dialogTarget) = deleteVarOrigin
+        val liveCanDeleteVar = dialogStore != null &&
+            canExecuteVariationMutation(dialogTarget, currentTarget, isOnline, canWrite) &&
+            deletingVariationId == null
         DeleteVariationConfirmDialog(
             variation = deleteTarget,
             isFa = isFa,
             strings = strings,
+            confirmEnabled = liveCanDeleteVar,
             onDismiss = { pendingDeleteVariation = null },
             onConfirm = {
                 pendingDeleteVariation = null
-                if (deletingVariationId != null) return@DeleteVariationConfirmDialog
+                val liveTarget = liveEditorTarget()
+                val liveCanWrite = store?.canWrite != false
+                val targetStore = dialogStore
+                if (targetStore == null || !canExecuteVariationMutation(dialogTarget, liveTarget, isOnline, liveCanWrite)) {
+                    emitMutationBlockedMessage(sameTarget = dialogTarget == liveTarget)
+                    return@DeleteVariationConfirmDialog
+                }
+                val token = deleteVariationGate.tryAcquire() ?: return@DeleteVariationConfirmDialog
+                deletingVariationId = deleteTarget.id
                 scope.launch {
-                    deletingVariationId = deleteTarget.id
-                    when (val res = viewModel.container.repository.deleteVariation(activeStore, productId, deleteTarget.id)) {
-                        is AppResult.Success -> {
-                            variations = variations.filterNot { it.id == deleteTarget.id }
-                            viewModel.emitMessage(if (isFa) "متغیر حذف شد." else "Variation deleted.")
+                    try {
+                        when (val res = viewModel.container.repository.deleteVariation(targetStore, productId, deleteTarget.id)) {
+                            is AppResult.Success -> {
+                                if (liveEditorTarget() == dialogTarget) {
+                                    variations = variations.filterNot { it.id == deleteTarget.id }
+                                    viewModel.emitMessage(if (isFa) "متغیر حذف شد." else "Variation deleted.")
+                                }
+                            }
+                            is AppResult.Error -> {
+                                if (liveEditorTarget() == dialogTarget) {
+                                    viewModel.emitMessage(res.error.message(settings.language))
+                                }
+                            }
                         }
-                        is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
+                    } finally {
+                        if (deleteVariationGate.release(token)) {
+                            deletingVariationId = null
+                        }
                     }
-                    deletingVariationId = null
                 }
             },
         )
     }
 }
+
 

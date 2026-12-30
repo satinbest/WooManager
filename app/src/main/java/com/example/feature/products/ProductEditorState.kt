@@ -1,5 +1,6 @@
 package com.example.feature.products
 
+import com.example.core.common.AppError
 import com.example.core.common.CurrencyFormatter
 import com.example.domain.model.Product
 import com.example.domain.model.ProductImage
@@ -243,3 +244,196 @@ internal fun formatEditorPricePreview(
     )
     return formatted
 }
+
+/**
+ * Normalized editor identity scoping cached loads, network responses, retries, and mutations
+ * to a single store + product pair (null/0L productId represents a new unsaved product).
+ */
+internal data class ProductEditorTarget(
+    val storeId: String?,
+    val productId: Long?,
+) {
+    val normalizedProductId: Long? get() = productId?.takeIf { it > 0L }
+    val isNew: Boolean get() = normalizedProductId == null
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ProductEditorTarget) return false
+        return storeId == other.storeId && normalizedProductId == other.normalizedProductId
+    }
+
+    override fun hashCode(): Int {
+        var result = storeId?.hashCode() ?: 0
+        result = 31 * result + (normalizedProductId?.hashCode() ?: 0)
+        return result
+    }
+}
+
+/**
+ * Immutable session state protecting unsaved user edits during cached-first loading,
+ * retries, network failures, and store/product switches.
+ */
+internal data class ProductEditorSessionState(
+    val target: ProductEditorTarget = ProductEditorTarget(storeId = null, productId = null),
+    val generation: Long = 0L,
+    val form: ProductEditorForm = ProductEditorForm(),
+    val baselineForm: ProductEditorForm = ProductEditorForm(),
+    val isLoading: Boolean = false,
+    val loadedSuccessfully: Boolean = false,
+    val hasRemoteSnapshot: Boolean = false,
+    val remoteUpdatedWhileEditing: Boolean = false,
+    val loadError: AppError? = null,
+) {
+    val isDirty: Boolean get() = form != baselineForm
+}
+
+internal fun beginTargetLoad(
+    current: ProductEditorSessionState,
+    target: ProductEditorTarget,
+): ProductEditorSessionState {
+    val nextGeneration = current.generation + 1L
+    if (current.target != target) {
+        return ProductEditorSessionState(
+            target = target,
+            generation = nextGeneration,
+            form = ProductEditorForm(),
+            baselineForm = ProductEditorForm(),
+            isLoading = !target.isNew,
+            loadedSuccessfully = target.isNew,
+            hasRemoteSnapshot = false,
+            remoteUpdatedWhileEditing = false,
+            loadError = null,
+        )
+    }
+    return current.copy(
+        generation = nextGeneration,
+        isLoading = !target.isNew && !current.loadedSuccessfully,
+        loadError = null,
+    )
+}
+
+internal fun editForm(
+    current: ProductEditorSessionState,
+    nextForm: ProductEditorForm,
+): ProductEditorSessionState = current.copy(form = nextForm)
+
+internal fun applyCachedSnapshot(
+    current: ProductEditorSessionState,
+    expectedTarget: ProductEditorTarget,
+    expectedGeneration: Long,
+    snapshot: ProductEditorForm,
+): ProductEditorSessionState {
+    if (current.target != expectedTarget || current.generation != expectedGeneration) return current
+    if (current.hasRemoteSnapshot || current.isDirty) return current
+    return current.copy(
+        form = snapshot,
+        baselineForm = snapshot,
+        isLoading = false,
+        loadedSuccessfully = true,
+    )
+}
+
+internal fun applyRemoteSnapshot(
+    current: ProductEditorSessionState,
+    expectedTarget: ProductEditorTarget,
+    expectedGeneration: Long,
+    snapshot: ProductEditorForm,
+): ProductEditorSessionState {
+    if (current.target != expectedTarget || current.generation != expectedGeneration) return current
+    if (current.isDirty) {
+        // Preserve both unsaved user input and the original saved-data baseline.
+        return current.copy(
+            isLoading = false,
+            loadedSuccessfully = true,
+            hasRemoteSnapshot = true,
+            remoteUpdatedWhileEditing = true,
+            loadError = null,
+        )
+    }
+    return current.copy(
+        form = snapshot,
+        baselineForm = snapshot,
+        isLoading = false,
+        loadedSuccessfully = true,
+        hasRemoteSnapshot = true,
+        remoteUpdatedWhileEditing = false,
+        loadError = null,
+    )
+}
+
+internal fun applyLoadError(
+    current: ProductEditorSessionState,
+    expectedTarget: ProductEditorTarget,
+    expectedGeneration: Long,
+    error: AppError,
+): ProductEditorSessionState {
+    if (current.target != expectedTarget || current.generation != expectedGeneration) return current
+    return current.copy(
+        isLoading = false,
+        loadError = error,
+    )
+}
+
+internal fun applySaveSuccess(
+    current: ProductEditorSessionState,
+    expectedTarget: ProductEditorTarget,
+    submittedForm: ProductEditorForm,
+): ProductEditorSessionState {
+    if (current.target != expectedTarget) return current
+    return current.copy(
+        baselineForm = submittedForm,
+        remoteUpdatedWhileEditing = false,
+    )
+}
+
+internal fun canExecuteProductMutation(
+    originTarget: ProductEditorTarget,
+    currentTarget: ProductEditorTarget,
+    isOnline: Boolean,
+    canWrite: Boolean,
+): Boolean = originTarget.storeId != null &&
+    originTarget == currentTarget &&
+    isOnline &&
+    canWrite
+
+internal fun canExecuteVariationMutation(
+    originTarget: ProductEditorTarget,
+    currentTarget: ProductEditorTarget,
+    isOnline: Boolean,
+    canWrite: Boolean,
+): Boolean = !originTarget.isNew &&
+    originTarget.storeId != null &&
+    originTarget == currentTarget &&
+    isOnline &&
+    canWrite
+
+/**
+ * Synchronous single-flight gate preventing rapid double-taps from dispatching duplicate
+ * API writes. Callers must release the acquired token inside a `finally` block so errors
+ * and coroutine cancellations never leave the UI wedged in a saving state.
+ */
+internal class SubmissionGate {
+    private var nextToken: Long = 1L
+    var activeToken: Long? = null
+        private set
+
+    val isBusy: Boolean get() = activeToken != null
+
+    fun tryAcquire(): Long? {
+        if (activeToken != null) return null
+        val token = nextToken++
+        activeToken = token
+        return token
+    }
+
+    fun release(token: Long): Boolean {
+        if (activeToken != token) return false
+        activeToken = null
+        return true
+    }
+
+    fun reset() {
+        activeToken = null
+    }
+}
+

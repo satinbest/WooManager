@@ -139,6 +139,7 @@ internal fun AddVariationDialog(
     strings: AppStrings,
     onDismiss: () -> Unit,
     onConfirm: (sku: String, regularPrice: String, stockQty: Int?) -> Unit,
+    confirmEnabled: Boolean = true,
 ) {
     var varSku by remember { mutableStateOf("") }
     var varPrice by remember { mutableStateOf("") }
@@ -148,7 +149,7 @@ internal fun AddVariationDialog(
     val priceInvalid = varPrice.isNotBlank() && (parsedPrice == null || parsedPrice < java.math.BigDecimal.ZERO)
     val parsedQty = if (varQty.isNotBlank()) varQty.trim().toIntOrNull() else null
     val qtyInvalid = varQty.isNotBlank() && (parsedQty == null || parsedQty < 0)
-    val canSave = !isSaving && !priceInvalid && !qtyInvalid
+    val canSave = confirmEnabled && !isSaving && !priceInvalid && !qtyInvalid
 
     ResponsiveFormDialog(
         onDismissRequest = { if (!isSaving) onDismiss() },
@@ -252,6 +253,7 @@ internal fun DeleteVariationConfirmDialog(
     strings: AppStrings,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
+    confirmEnabled: Boolean = true,
 ) {
     val label = variation.attributesSummary.ifBlank { "#${variation.id}" }
     ResponsiveFormDialog(
@@ -283,7 +285,8 @@ internal fun DeleteVariationConfirmDialog(
         },
         confirmButton = { btnModifier ->
             Button(
-                onClick = onConfirm,
+                onClick = { if (confirmEnabled) onConfirm() },
+                enabled = confirmEnabled,
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 modifier = btnModifier
                     .heightIn(min = 48.dp)
