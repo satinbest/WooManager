@@ -100,7 +100,6 @@ fun ProductsScreen(
 }
 
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProductEditorScreen(
     productId: Long?,
@@ -114,6 +113,7 @@ fun ProductEditorScreen(
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isFa = settings.language == AppLanguage.FA
+    val canWrite = store?.canWrite != false
     val scope = rememberCoroutineScope()
     val isNew = productId == null || productId == 0L
 
@@ -123,61 +123,89 @@ fun ProductEditorScreen(
     var retryToken by remember { mutableIntStateOf(0) }
     var isSaving by remember { mutableStateOf(false) }
     var isUploadingMedia by remember { mutableStateOf(false) }
+    var mediaUploadError by remember { mutableStateOf<String?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showAddImageUrlDialog by remember { mutableStateOf(false) }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
 
-    // Editable fields
-    var name by remember { mutableStateOf("") }
-    var type by remember { mutableStateOf("simple") }
-    var status by remember { mutableStateOf("publish") }
-    var regularPrice by remember { mutableStateOf("") }
-    var salePrice by remember { mutableStateOf("") }
-    var saleFrom by remember { mutableStateOf("") }
-    var saleTo by remember { mutableStateOf("") }
-    var sku by remember { mutableStateOf("") }
-    var manageStock by remember { mutableStateOf(false) }
-    var stockQty by remember { mutableStateOf("") }
-    var stockStatus by remember { mutableStateOf("instock") }
-    var backorders by remember { mutableStateOf("no") }
-    var shortDesc by remember { mutableStateOf("") }
-    var desc by remember { mutableStateOf("") }
-    var weight by remember { mutableStateOf("") }
-    var length by remember { mutableStateOf("") }
-    var width by remember { mutableStateOf("") }
-    var height by remember { mutableStateOf("") }
-    var virtual by remember { mutableStateOf(false) }
-    var downloadable by remember { mutableStateOf(false) }
-    var externalUrl by remember { mutableStateOf("") }
-    var buttonText by remember { mutableStateOf("") }
-    var selectedCategoryIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    var images by remember { mutableStateOf<List<ProductImage>>(emptyList()) }
+    var form by remember { mutableStateOf(ProductEditorForm()) }
+    var baselineForm by remember { mutableStateOf(ProductEditorForm()) }
     var variations by remember { mutableStateOf<List<ProductVariation>>(emptyList()) }
+    var isLoadingVariations by remember { mutableStateOf(false) }
+    var variationsError by remember { mutableStateOf<String?>(null) }
     var showAddVariationDialog by remember { mutableStateOf(false) }
+    var isSavingVariation by remember { mutableStateOf(false) }
+    var pendingDeleteVariation by remember { mutableStateOf<ProductVariation?>(null) }
+    var deletingVariationId by remember { mutableStateOf<Long?>(null) }
+
+    val isDirty = form != baselineForm
+    val validation = remember(form, isFa) { validateProductForm(form, isFa) }
+
+    fun handleNavigateBack() {
+        if (isDirty && !isSaving) {
+            showDiscardConfirm = true
+        } else {
+            onBack()
+        }
+    }
+
+    androidx.activity.compose.BackHandler(enabled = isDirty && !isSaving) {
+        showDiscardConfirm = true
+    }
+
+    fun loadProductVariations(activeStore: com.example.domain.model.StoreConnection, targetProductId: Long) {
+        scope.launch {
+            isLoadingVariations = true
+            variationsError = null
+            when (val varRes = viewModel.container.repository.getVariations(activeStore, targetProductId)) {
+                is AppResult.Success -> {
+                    if (store?.id == activeStore.id) variations = varRes.data
+                }
+                is AppResult.Error -> {
+                    if (store?.id == activeStore.id) variationsError = varRes.error.message(settings.language)
+                }
+            }
+            isLoadingVariations = false
+        }
+    }
 
     fun handleLocalImageUpload(uri: Uri) {
         val active = store ?: return
         if (!active.canUploadWpMedia) {
             viewModel.emitMessage(
                 if (isFa) "برای آپلود مستقیم تصویر، WordPress Application Password را در تنظیمات فروشگاه ثبت کنید."
-                else "Configure WordPress Application Password in store settings for direct media upload."
+                else "Configure WordPress Application Password in store settings for direct media upload.",
             )
             return
         }
         scope.launch {
             isUploadingMedia = true
+            mediaUploadError = null
             val compressed = ExternalActions.compressImageToJpeg(context, uri)
             if (compressed == null) {
-                viewModel.emitMessage(if (isFa) "خطا در فشرده‌سازی تصویر." else "Failed to compress image.")
+                val msg = if (isFa) "خطا در فشرده‌سازی تصویر." else "Failed to compress image."
+                mediaUploadError = msg
+                viewModel.emitMessage(msg)
                 isUploadingMedia = false
                 return@launch
             }
-            when (val res = viewModel.container.repository.uploadImageToWordPress(active, compressed, "product_${System.currentTimeMillis()}.jpg")) {
+            when (
+                val res = viewModel.container.repository.uploadImageToWordPress(
+                    active,
+                    compressed,
+                    "product_${System.currentTimeMillis()}.jpg",
+                )
+            ) {
                 is AppResult.Success -> {
-                    images = images + res.data
+                    form = form.copy(images = form.images + res.data)
                     viewModel.emitMessage(if (isFa) "تصویر با موفقیت آپلود شد." else "Image uploaded.")
                 }
-                is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
+                is AppResult.Error -> {
+                    val msg = res.error.message(settings.language)
+                    mediaUploadError = msg
+                    viewModel.emitMessage(msg)
+                }
             }
             isUploadingMedia = false
         }
@@ -206,573 +234,133 @@ fun ProductEditorScreen(
 
     LaunchedEffect(productId, store?.id, retryToken) {
         val active = store ?: return@LaunchedEffect
-        if (!isNew && productId != null) {
-            loadError = null
-            isLoading = true
-            fun applyProduct(p: Product) {
-                name = p.name
-                type = p.type
-                status = p.status
-                regularPrice = p.regularPrice
-                salePrice = p.salePrice
-                saleFrom = p.dateOnSaleFrom.orEmpty()
-                saleTo = p.dateOnSaleTo.orEmpty()
-                sku = p.sku
-                manageStock = p.manageStock
-                stockQty = p.stockQuantity?.toString().orEmpty()
-                stockStatus = p.stockStatus
-                backorders = p.backorders
-                shortDesc = p.shortDescription
-                desc = p.description
-                weight = p.weight
-                length = p.length
-                width = p.width
-                height = p.height
-                virtual = p.virtual
-                downloadable = p.downloadable
-                externalUrl = p.externalUrl
-                buttonText = p.buttonText
-                selectedCategoryIds = p.categories.map { it.id }.toSet()
-                images = p.images
-                loadedSuccessfully = true
-            }
-            // Show cached product immediately when arriving from a notification deep link or offline.
-            viewModel.container.repository.getCachedProduct(active.id, productId)?.let { cached ->
-                applyProduct(cached)
-                isLoading = false
-            }
-            when (val res = viewModel.container.repository.getProduct(active, productId)) {
-                is AppResult.Success -> {
-                    val p = res.data
-                    applyProduct(p)
-                    loadError = null
-                    if (p.type == "variable") {
-                        when (val varRes = viewModel.container.repository.getVariations(active, p.id)) {
-                            is AppResult.Success -> variations = varRes.data
-                            is AppResult.Error -> Unit
-                        }
-                    }
-                }
-                is AppResult.Error -> {
-                    loadError = res.error
-                    if (!loadedSuccessfully) {
-                        viewModel.emitMessage(res.error.message(settings.language))
-                    }
-                }
-            }
+        // Reset state on store or product switch so stale data never leaks.
+        variations = emptyList()
+        variationsError = null
+        mediaUploadError = null
+        showAddVariationDialog = false
+        pendingDeleteVariation = null
+        deletingVariationId = null
+        showDiscardConfirm = false
+
+        if (isNew) {
+            val blank = ProductEditorForm()
+            form = blank
+            baselineForm = blank
+            loadedSuccessfully = true
+            isLoading = false
+            return@LaunchedEffect
+        }
+
+        val targetId = productId ?: return@LaunchedEffect
+        loadError = null
+        isLoading = true
+        loadedSuccessfully = false
+
+        viewModel.container.repository.getCachedProduct(active.id, targetId)?.let { cached ->
+            val snapshot = ProductEditorForm.fromProduct(cached)
+            form = snapshot
+            baselineForm = snapshot
+            loadedSuccessfully = true
             isLoading = false
         }
+        when (val res = viewModel.container.repository.getProduct(active, targetId)) {
+            is AppResult.Success -> {
+                if (store?.id != active.id) return@LaunchedEffect
+                val snapshot = ProductEditorForm.fromProduct(res.data)
+                form = snapshot
+                baselineForm = snapshot
+                loadError = null
+                loadedSuccessfully = true
+                if (res.data.type == "variable") {
+                    loadProductVariations(active, res.data.id)
+                }
+            }
+            is AppResult.Error -> {
+                if (store?.id != active.id) return@LaunchedEffect
+                loadError = res.error
+                if (!loadedSuccessfully) {
+                    viewModel.emitMessage(res.error.message(settings.language))
+                }
+            }
+        }
+        isLoading = false
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        if (isNew) (if (isFa) "ایجاد محصول جدید" else "New Product")
-                        else (if (isFa) "ویرایش محصول" else "Edit Product")
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = null)
+    ProductEditorContent(
+        isNew = isNew,
+        productId = productId,
+        form = form,
+        validation = validation,
+        isDirty = isDirty,
+        isLoading = isLoading,
+        loadedSuccessfully = loadedSuccessfully,
+        loadError = loadError,
+        isSaving = isSaving,
+        isUploadingMedia = isUploadingMedia,
+        mediaUploadError = mediaUploadError,
+        canUploadWpMedia = store?.canUploadWpMedia == true,
+        categories = categories,
+        variations = variations,
+        isLoadingVariations = isLoadingVariations,
+        variationsError = variationsError,
+        deletingVariationId = deletingVariationId,
+        currency = store?.currencyCode ?: "IRR",
+        convertIrrToToman = settings.convertIrrToToman,
+        language = settings.language,
+        isOnline = isOnline,
+        canWrite = canWrite,
+        onFormChange = { form = it },
+        onBack = ::handleNavigateBack,
+        onRetryLoad = { retryToken++ },
+        onSave = {
+            val active = store ?: return@ProductEditorContent
+            if (isSaving || validation.hasBlockingError || !isOnline || !canWrite) return@ProductEditorContent
+            scope.launch {
+                isSaving = true
+                val payload = buildProductSavePayload(form)
+                when (val res = viewModel.container.repository.saveProduct(active, productId, payload)) {
+                    is AppResult.Success -> {
+                        baselineForm = form
+                        viewModel.emitMessage(if (isFa) "محصول با موفقیت ذخیره شد." else "Product saved.")
+                        viewModel.loadProducts(page = 1, refresh = true)
+                        onBack()
                     }
-                },
-                actions = {
-                    if (!isNew && isOnline && store?.canWrite != false) {
-                        IconButton(onClick = { showDeleteConfirm = true }) {
-                            Icon(Icons.Outlined.DeleteOutline, contentDescription = strings.delete, tint = CrimsonError)
-                        }
-                    }
-                },
-            )
+                    is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
+                }
+                isSaving = false
+            }
         },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { padding ->
-        if (isLoading) {
-            Column(modifier = Modifier.padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                repeat(4) { SkeletonBox(heightDp = 90) }
-            }
-            return@Scaffold
-        }
-        if (!isNew && !loadedSuccessfully && loadError != null) {
-            val err = loadError!!
-            Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-                ErrorStateView(
-                    title = if (err.httpCode == 404) {
-                        if (isFa) "محصول حذف شده یا یافت نشد" else "Product deleted or not found"
-                    } else {
-                        if (isFa) "خطا در بارگذاری محصول" else "Failed to load product"
-                    },
-                    message = err.message(settings.language),
-                    hint = err.hint(settings.language),
-                    onRetry = { retryToken++ },
-                )
-            }
-            return@Scaffold
-        }
+        onRequestDeleteProduct = { showDeleteConfirm = true },
+        onOpenAddImageUrl = { showAddImageUrlDialog = true },
+        onPickGallery = {
+            photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        },
+        onLaunchCamera = {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        },
+        onDismissMediaError = { mediaUploadError = null },
+        onOpenAddVariation = { showAddVariationDialog = true },
+        onRequestDeleteVariation = { pendingDeleteVariation = it },
+        onRetryVariations = {
+            val active = store ?: return@ProductEditorContent
+            val targetId = productId ?: return@ProductEditorContent
+            loadProductVariations(active, targetId)
+        },
+    )
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // Basic Info
-            item {
-                WooCard {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SectionHeader(title = if (isFa) "اطلاعات پایه" else "Basic Info")
-                        OutlinedTextField(name, { name = it }, label = { Text(if (isFa) "نام محصول" else "Product name") }, modifier = Modifier.fillMaxWidth().testTag("product_name_input"))
-                        Text(if (isFa) "نوع محصول" else "Product Type", style = MaterialTheme.typography.labelMedium)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(listOf("simple", "variable", "grouped", "external")) { t ->
-                                FilterChip(selected = type == t, onClick = { type = t }, label = { SingleLineLabel(t) })
-                            }
-                        }
-                        Text(if (isFa) "وضعیت انتشار" else "Publish Status", style = MaterialTheme.typography.labelMedium)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(listOf("publish", "draft", "pending", "private")) { st ->
-                                FilterChip(selected = status == st, onClick = { status = st }, label = { SingleLineLabel(st) })
-                            }
-                        }
-                        OutlinedTextField(sku, { sku = it }, label = { Text("SKU") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    }
-                }
-            }
-
-            // Pricing
-            item {
-                val fontScale = LocalDensity.current.fontScale
-                WooCard {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SectionHeader(title = if (isFa) "قیمت‌گذاری و فروش ویژه" else "Pricing & Sale")
-                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                            if (shouldStackPair(maxWidth, fontScale, 340f)) {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    OutlinedTextField(
-                                        regularPrice, { regularPrice = it },
-                                        label = { Text(if (isFa) "قیمت اصلی" else "Regular Price") },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    OutlinedTextField(
-                                        salePrice, { salePrice = it },
-                                        label = { Text(if (isFa) "قیمت ویژه" else "Sale Price") },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                            } else {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    OutlinedTextField(
-                                        regularPrice, { regularPrice = it },
-                                        label = { Text(if (isFa) "قیمت اصلی" else "Regular Price") },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    OutlinedTextField(
-                                        salePrice, { salePrice = it },
-                                        label = { Text(if (isFa) "قیمت ویژه" else "Sale Price") },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
-                        }
-                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                            if (shouldStackPair(maxWidth, fontScale, 340f)) {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    OutlinedTextField(
-                                        saleFrom, { saleFrom = it },
-                                        label = { Text(if (isFa) "شروع (YYYY-MM-DD)" else "Sale From") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    OutlinedTextField(
-                                        saleTo, { saleTo = it },
-                                        label = { Text(if (isFa) "پایان (YYYY-MM-DD)" else "Sale To") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                            } else {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    OutlinedTextField(
-                                        saleFrom, { saleFrom = it },
-                                        label = { Text(if (isFa) "شروع (YYYY-MM-DD)" else "Sale From") },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    OutlinedTextField(
-                                        saleTo, { saleTo = it },
-                                        label = { Text(if (isFa) "پایان (YYYY-MM-DD)" else "Sale To") },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Inventory
-            item {
-                WooCard {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SectionHeader(title = if (isFa) "مدیریت موجودی" else "Inventory")
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                if (isFa) "مدیریت دقیق تعداد موجودی" else "Manage Stock Quantity",
-                                modifier = Modifier.weight(1f),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Switch(checked = manageStock, onCheckedChange = { manageStock = it })
-                        }
-                        if (manageStock) {
-                            OutlinedTextField(
-                                stockQty, { stockQty = it },
-                                label = { Text(if (isFa) "تعداد موجودی" else "Stock Quantity") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                        Text(if (isFa) "وضعیت موجودی" else "Stock Status", style = MaterialTheme.typography.labelMedium)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(listOf("instock", "outofstock", "onbackorder")) { s ->
-                                FilterChip(selected = stockStatus == s, onClick = { stockStatus = s }, label = { SingleLineLabel(s) })
-                            }
-                        }
-                        Text(if (isFa) "پیش‌فروش (Backorders)" else "Backorders", style = MaterialTheme.typography.labelMedium)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(listOf("no", "notify", "yes")) { b ->
-                                FilterChip(selected = backorders == b, onClick = { backorders = b }, label = { SingleLineLabel(b) })
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Media gallery
-            item {
-                WooCard {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SectionHeader(title = if (isFa) "تصاویر و گالری محصول" else "Media Gallery")
-                        if (store?.canUploadWpMedia != true) {
-                            Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(10.dp)) {
-                                Text(
-                                    text = if (isFa) {
-                                        "آپلود مستقیم فایل از گالری/دوربین نیازمند WordPress Application Password است. همچنان می‌توانید تصویر را با URL یا شناسه رسانه اضافه کنید."
-                                    } else {
-                                        "Direct device upload requires a WordPress Application Password. You can still attach images by URL or Media ID."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(10.dp),
-                                )
-                            }
-                        }
-                        if (images.isNotEmpty()) {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                items(images.indices.toList()) { idx ->
-                                    val img = images[idx]
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        AsyncImage(
-                                            model = img.src,
-                                            contentDescription = img.name,
-                                            modifier = Modifier
-                                                .size(84.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(MaterialTheme.colorScheme.surfaceVariant),
-                                            contentScale = ContentScale.Crop,
-                                        )
-                                        Row {
-                                            IconButton(
-                                                onClick = {
-                                                    if (idx > 0) {
-                                                        val list = images.toMutableList()
-                                                        val tmp = list[idx - 1]
-                                                        list[idx - 1] = list[idx]
-                                                        list[idx] = tmp
-                                                        images = list
-                                                    }
-                                                },
-                                            ) {
-                                                Icon(Icons.Outlined.ChevronLeft, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            }
-                                            IconButton(
-                                                onClick = {
-                                                    images = images.filterIndexed { i, _ -> i != idx }
-                                                },
-                                            ) {
-                                                Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = CrimsonError, modifier = Modifier.size(18.dp))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if (isUploadingMedia) {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        }
-                        val mediaFontScale = LocalDensity.current.fontScale
-                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                            val stackMediaButtons = shouldStackButtons(maxWidth, mediaFontScale, buttonCount = 3, minEffectivePerButtonDp = 112f)
-                            val urlBtn: @Composable (Modifier) -> Unit = { m ->
-                                OutlinedButton(
-                                    onClick = { showAddImageUrlDialog = true },
-                                    modifier = m.heightIn(min = 48.dp),
-                                ) {
-                                    Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    SingleLineLabel(if (isFa) "URL/شناسه" else "URL/ID")
-                                }
-                            }
-                            val galleryBtn: @Composable (Modifier) -> Unit = { m ->
-                                OutlinedButton(
-                                    enabled = store?.canUploadWpMedia == true && isOnline,
-                                    onClick = {
-                                        photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                    },
-                                    modifier = m.heightIn(min = 48.dp),
-                                ) {
-                                    Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    SingleLineLabel(if (isFa) "گالری" else "Gallery")
-                                }
-                            }
-                            val cameraBtn: @Composable (Modifier) -> Unit = { m ->
-                                OutlinedButton(
-                                    enabled = store?.canUploadWpMedia == true && isOnline,
-                                    onClick = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
-                                    modifier = m.heightIn(min = 48.dp),
-                                ) {
-                                    Icon(Icons.Outlined.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    SingleLineLabel(if (isFa) "دوربین" else "Camera")
-                                }
-                            }
-                            if (stackMediaButtons) {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    urlBtn(Modifier.fillMaxWidth())
-                                    galleryBtn(Modifier.fillMaxWidth())
-                                    cameraBtn(Modifier.fillMaxWidth())
-                                }
-                            } else {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    urlBtn(Modifier.weight(1f))
-                                    galleryBtn(Modifier.weight(1f))
-                                    cameraBtn(Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Categories
-            if (categories.isNotEmpty()) {
-                item {
-                    WooCard {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SectionHeader(title = strings.moreCategories)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(categories) { cat ->
-                                    val selected = cat.id in selectedCategoryIds
-                                    FilterChip(
-                                        selected = selected,
-                                        onClick = {
-                                            selectedCategoryIds = if (selected) selectedCategoryIds - cat.id else selectedCategoryIds + cat.id
-                                        },
-                                        label = { SingleLineLabel(cat.name) },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Variations (for variable products)
-            if (type == "variable" && !isNew && productId != null) {
-                item {
-                    WooCard {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            SectionHeader(
-                                title = if (isFa) "متغیرها (Variations)" else "Variations",
-                                actionText = if (isFa) "+ افزودن" else "+ Add",
-                                onActionClick = { showAddVariationDialog = true },
-                            )
-                            if (variations.isEmpty()) {
-                                Text(
-                                    if (isFa) "هنوز متغیری ثبت نشده است." else "No variations yet.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            } else {
-                                variations.forEach { v ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(v.attributesSummary.ifBlank { "#${v.id}" }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                            Text(
-                                                "SKU: ${v.sku.ifBlank { "-" }} • ${v.stockStatus} (${v.stockQuantity ?: "-"})",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        IconButton(onClick = {
-                                            val active = store ?: return@IconButton
-                                            scope.launch {
-                                                when (val res = viewModel.container.repository.deleteVariation(active, productId, v.id)) {
-                                                    is AppResult.Success -> variations = variations.filterNot { it.id == v.id }
-                                                    is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
-                                                }
-                                            }
-                                        }) {
-                                            Icon(Icons.Outlined.DeleteOutline, contentDescription = strings.delete, tint = CrimsonError)
-                                        }
-                                    }
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Descriptions, Dimensions, Flags
-            item {
-                WooCard {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SectionHeader(title = if (isFa) "توضیحات و مشخصات فنی" else "Descriptions & Shipping")
-                        OutlinedTextField(shortDesc, { shortDesc = it }, label = { Text(if (isFa) "توضیح کوتاه" else "Short Description") }, minLines = 2, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(desc, { desc = it }, label = { Text(if (isFa) "توضیح کامل" else "Full Description") }, minLines = 3, modifier = Modifier.fillMaxWidth())
-                        val dimFontScale = LocalDensity.current.fontScale
-                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                            val cols = dimensionFieldColumns(maxWidth, dimFontScale)
-                            when (cols) {
-                                4 -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedTextField(weight, { weight = it }, label = { Text(if (isFa) "وزن" else "Weight") }, singleLine = true, modifier = Modifier.weight(1f))
-                                    OutlinedTextField(length, { length = it }, label = { Text(if (isFa) "طول" else "Length") }, singleLine = true, modifier = Modifier.weight(1f))
-                                    OutlinedTextField(width, { width = it }, label = { Text(if (isFa) "عرض" else "Width") }, singleLine = true, modifier = Modifier.weight(1f))
-                                    OutlinedTextField(height, { height = it }, label = { Text(if (isFa) "ارتفاع" else "Height") }, singleLine = true, modifier = Modifier.weight(1f))
-                                }
-                                2 -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedTextField(weight, { weight = it }, label = { Text(if (isFa) "وزن" else "Weight") }, singleLine = true, modifier = Modifier.weight(1f))
-                                        OutlinedTextField(length, { length = it }, label = { Text(if (isFa) "طول" else "Length") }, singleLine = true, modifier = Modifier.weight(1f))
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedTextField(width, { width = it }, label = { Text(if (isFa) "عرض" else "Width") }, singleLine = true, modifier = Modifier.weight(1f))
-                                        OutlinedTextField(height, { height = it }, label = { Text(if (isFa) "ارتفاع" else "Height") }, singleLine = true, modifier = Modifier.weight(1f))
-                                    }
-                                }
-                                else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedTextField(weight, { weight = it }, label = { Text(if (isFa) "وزن" else "Weight") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                    OutlinedTextField(length, { length = it }, label = { Text(if (isFa) "طول" else "Length") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                    OutlinedTextField(width, { width = it }, label = { Text(if (isFa) "عرض" else "Width") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                    OutlinedTextField(height, { height = it }, label = { Text(if (isFa) "ارتفاع" else "Height") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                }
-                            }
-                        }
-                        if (type == "external") {
-                            OutlinedTextField(externalUrl, { externalUrl = it }, label = { Text(if (isFa) "لینک خارجی" else "External URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                            OutlinedTextField(buttonText, { buttonText = it }, label = { Text(if (isFa) "متن دکمه" else "Button Text") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        }
-                        AdaptiveChipFlowRow(horizontalSpacing = 12.dp, verticalSpacing = 4.dp) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(checked = virtual, onCheckedChange = { virtual = it })
-                                Text(if (isFa) "مجازی" else "Virtual", style = MaterialTheme.typography.bodySmall)
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(checked = downloadable, onCheckedChange = { downloadable = it })
-                                Text(if (isFa) "دانلودی" else "Downloadable", style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Save button
-            item {
-                Button(
-                    enabled = isOnline && !isSaving && store?.canWrite != false && name.isNotBlank(),
-                    onClick = {
-                        val active = store ?: return@Button
-                        scope.launch {
-                            isSaving = true
-                            val payload = mutableMapOf<String, Any?>(
-                                "name" to name.trim(),
-                                "type" to type,
-                                "status" to status,
-                                "regular_price" to regularPrice.trim(),
-                                "sale_price" to salePrice.trim(),
-                                "sku" to sku.trim(),
-                                "manage_stock" to manageStock,
-                                "stock_status" to stockStatus,
-                                "backorders" to backorders,
-                                "short_description" to shortDesc,
-                                "description" to desc,
-                                "weight" to weight.trim(),
-                                "dimensions" to mapOf("length" to length.trim(), "width" to width.trim(), "height" to height.trim()),
-                                "virtual" to virtual,
-                                "downloadable" to downloadable,
-                                "categories" to selectedCategoryIds.map { mapOf("id" to it) },
-                                "images" to images.map { img ->
-                                    if (img.id > 0) mapOf("id" to img.id) else mapOf("src" to img.src)
-                                },
-                            )
-                            if (saleFrom.isNotBlank()) payload["date_on_sale_from"] = saleFrom.trim()
-                            if (saleTo.isNotBlank()) payload["date_on_sale_to"] = saleTo.trim()
-                            if (manageStock && stockQty.isNotBlank()) payload["stock_quantity"] = stockQty.toIntOrNull()
-                            if (type == "external") {
-                                payload["external_url"] = externalUrl.trim()
-                                payload["button_text"] = buttonText.trim()
-                            }
-                            when (val res = viewModel.container.repository.saveProduct(active, productId, payload)) {
-                                is AppResult.Success -> {
-                                    viewModel.emitMessage(if (isFa) "محصول با موفقیت ذخیره شد." else "Product saved.")
-                                    viewModel.loadProducts(page = 1, refresh = true)
-                                    onBack()
-                                }
-                                is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
-                            }
-                            isSaving = false
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .testTag("save_product_button"),
-                ) {
-                    if (isSaving) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        SingleLineLabel(strings.save)
-                    }
-                }
-            }
-        }
+    if (showDiscardConfirm) {
+        DiscardProductChangesDialog(
+            isFa = isFa,
+            onKeepEditing = { showDiscardConfirm = false },
+            onDiscard = {
+                showDiscardConfirm = false
+                onBack()
+            },
+        )
     }
 
-    if (showDeleteConfirm && productId != null) {
+    if (showDeleteConfirm && !isNew && productId != null) {
         ConfirmActionDialog(
             title = if (isFa) "حذف محصول" else "Delete Product",
             message = if (isFa) "آیا از حذف این محصول اطمینان دارید؟" else "Are you sure you want to delete this product?",
@@ -787,74 +375,74 @@ fun ProductEditorScreen(
     }
 
     if (showAddImageUrlDialog) {
-        var inputUrl by remember { mutableStateOf("") }
-        var inputId by remember { mutableStateOf("") }
-        ResponsiveFormDialog(
-            onDismissRequest = { showAddImageUrlDialog = false },
-            title = { Text(if (isFa) "افزودن تصویر" else "Add Image", style = MaterialTheme.typography.headlineSmall) },
-            text = {
-                OutlinedTextField(inputUrl, { inputUrl = it }, label = { Text("Image URL (https://...)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(inputId, { inputId = it }, label = { Text(if (isFa) "یا شناسه رسانه وردپرس (Media ID)" else "Or WP Media ID") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+        AddImageUrlDialog(
+            existingImages = form.images,
+            isFa = isFa,
+            strings = strings,
+            onDismiss = { showAddImageUrlDialog = false },
+            onAddImage = { newImage ->
+                form = form.copy(images = form.images + newImage)
+                showAddImageUrlDialog = false
             },
-            confirmButton = { btnModifier ->
-                Button(
-                    onClick = {
-                        val mid = inputId.toLongOrNull() ?: 0L
-                        if (mid > 0L || inputUrl.isNotBlank()) {
-                            images = images + ProductImage(id = mid, src = inputUrl.trim())
+        )
+    }
+
+    val activeStore = store
+    if (showAddVariationDialog && !isNew && productId != null && activeStore != null) {
+        AddVariationDialog(
+            currency = activeStore.currencyCode,
+            isFa = isFa,
+            isSaving = isSavingVariation,
+            strings = strings,
+            onDismiss = { showAddVariationDialog = false },
+            onConfirm = { varSku, varPrice, varQty ->
+                if (isSavingVariation) return@AddVariationDialog
+                scope.launch {
+                    isSavingVariation = true
+                    val payload = mutableMapOf<String, Any?>(
+                        "sku" to varSku,
+                        "regular_price" to varPrice,
+                    )
+                    if (varQty != null) {
+                        payload["manage_stock"] = true
+                        payload["stock_quantity"] = varQty
+                    }
+                    when (val res = viewModel.container.repository.saveVariation(activeStore, productId, null, payload)) {
+                        is AppResult.Success -> {
+                            variations = variations + res.data
+                            showAddVariationDialog = false
                         }
-                        showAddImageUrlDialog = false
-                    },
-                    modifier = btnModifier,
-                ) { SingleLineLabel(strings.save) }
-            },
-            dismissButton = { btnModifier ->
-                TextButton(onClick = { showAddImageUrlDialog = false }, modifier = btnModifier) {
-                    SingleLineLabel(strings.cancel)
+                        is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
+                    }
+                    isSavingVariation = false
                 }
             },
         )
     }
 
-    if (showAddVariationDialog && productId != null && store != null) {
-        var varSku by remember { mutableStateOf("") }
-        var varPrice by remember { mutableStateOf("") }
-        var varQty by remember { mutableStateOf("") }
-        ResponsiveFormDialog(
-            onDismissRequest = { showAddVariationDialog = false },
-            title = { Text(if (isFa) "افزودن متغیر جدید" else "New Variation", style = MaterialTheme.typography.headlineSmall) },
-            text = {
-                OutlinedTextField(varSku, { varSku = it }, label = { Text("SKU") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(varPrice, { varPrice = it }, label = { Text(if (isFa) "قیمت عادی" else "Regular Price") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(varQty, { varQty = it }, label = { Text(if (isFa) "موجودی" else "Stock Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
-            },
-            confirmButton = { btnModifier ->
-                Button(
-                    onClick = {
-                        scope.launch {
-                            val payload = mutableMapOf<String, Any?>(
-                                "sku" to varSku.trim(),
-                                "regular_price" to varPrice.trim(),
-                            )
-                            varQty.toIntOrNull()?.let {
-                                payload["manage_stock"] = true
-                                payload["stock_quantity"] = it
-                            }
-                            when (val res = viewModel.container.repository.saveVariation(store!!, productId, null, payload)) {
-                                is AppResult.Success -> variations = variations + res.data
-                                is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
-                            }
-                            showAddVariationDialog = false
+    val deleteTarget = pendingDeleteVariation
+    if (deleteTarget != null && !isNew && productId != null && activeStore != null) {
+        DeleteVariationConfirmDialog(
+            variation = deleteTarget,
+            isFa = isFa,
+            strings = strings,
+            onDismiss = { pendingDeleteVariation = null },
+            onConfirm = {
+                pendingDeleteVariation = null
+                if (deletingVariationId != null) return@DeleteVariationConfirmDialog
+                scope.launch {
+                    deletingVariationId = deleteTarget.id
+                    when (val res = viewModel.container.repository.deleteVariation(activeStore, productId, deleteTarget.id)) {
+                        is AppResult.Success -> {
+                            variations = variations.filterNot { it.id == deleteTarget.id }
+                            viewModel.emitMessage(if (isFa) "متغیر حذف شد." else "Variation deleted.")
                         }
-                    },
-                    modifier = btnModifier,
-                ) { SingleLineLabel(strings.save) }
-            },
-            dismissButton = { btnModifier ->
-                TextButton(onClick = { showAddVariationDialog = false }, modifier = btnModifier) {
-                    SingleLineLabel(strings.cancel)
+                        is AppResult.Error -> viewModel.emitMessage(res.error.message(settings.language))
+                    }
+                    deletingVariationId = null
                 }
             },
         )
     }
 }
+
