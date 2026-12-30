@@ -46,414 +46,59 @@ import com.example.ui.WooAppViewModel
 import com.example.ui.theme.CrimsonError
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProductsScreen(
     viewModel: WooAppViewModel,
     onOpenProduct: (Long) -> Unit,
     onCreateProduct: () -> Unit,
 ) {
-    val strings = LocalAppStrings.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val store by viewModel.activeStore.collectAsStateWithLifecycle()
     val state by viewModel.productsState.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
-    val isFa = settings.language == AppLanguage.FA
-    val currency = store?.currencyCode ?: "IRR"
-    val productsListState = rememberLazyListState()
 
     LaunchedEffect(store?.id) {
         viewModel.ensureCategoriesLoaded()
     }
 
-    Scaffold(
-        floatingActionButton = {
-            if (isOnline && store?.canWrite != false) {
-                ExtendedFloatingActionButton(
-                    onClick = onCreateProduct,
-                    icon = { Icon(Icons.Outlined.Add, contentDescription = null) },
-                    text = { SingleLineLabel(if (isFa) "محصول جدید" else "New Product") },
-                    modifier = Modifier.testTag("create_product_fab"),
-                )
-            }
+    ProductsListContent(
+        state = state,
+        categories = categories,
+        currency = store?.currencyCode ?: "IRR",
+        language = settings.language,
+        calendarType = settings.calendarType,
+        convertIrrToToman = settings.convertIrrToToman,
+        isOnline = isOnline,
+        canWrite = store?.canWrite != false,
+        onRefresh = { viewModel.loadProducts(page = 1, refresh = true) },
+        onLoadMore = { viewModel.loadProducts(page = state.page + 1) },
+        onSearchChange = { viewModel.updateProductSearch(it) },
+        onResetFilters = {
+            viewModel.updateProductSearch("")
+            viewModel.updateProductFilters(status = "any", stock = "", categoryId = null)
         },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { padding ->
-        PullToRefreshBox(
-            isRefreshing = state.isRefreshing,
-            onRefresh = { viewModel.loadProducts(page = 1, refresh = true) },
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = strings.navProducts,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(onClick = {
-                            val nextDir = if (state.sortDir == "desc") "asc" else "desc"
-                            viewModel.updateProductFilters(sortDir = nextDir)
-                        }) {
-                            Icon(Icons.Outlined.SwapVert, contentDescription = null)
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = state.searchQuery,
-                        onValueChange = { viewModel.updateProductSearch(it) },
-                        placeholder = { Text(if (isFa) "جستجو نام محصول یا SKU..." else "Search product name or SKU...") },
-                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (state.searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { viewModel.updateProductSearch("") }) {
-                                    Icon(Icons.Outlined.Close, contentDescription = null)
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("products_search_input"),
-                    )
-
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
-                            FilterChip(
-                                selected = state.stockFilter.isEmpty() && state.statusFilter == "any",
-                                onClick = { viewModel.updateProductFilters(status = "any", stock = "", categoryId = null) },
-                                label = { SingleLineLabel(strings.all) },
-                            )
-                        }
-                        item {
-                            FilterChip(
-                                selected = state.stockFilter == "instock",
-                                onClick = { viewModel.updateProductFilters(stock = "instock") },
-                                label = { SingleLineLabel(if (isFa) "موجود" else "In Stock") },
-                            )
-                        }
-                        item {
-                            FilterChip(
-                                selected = state.stockFilter == "outofstock",
-                                onClick = { viewModel.updateProductFilters(stock = "outofstock") },
-                                label = { SingleLineLabel(strings.outOfStock) },
-                            )
-                        }
-                        item {
-                            FilterChip(
-                                selected = state.statusFilter == "draft",
-                                onClick = { viewModel.updateProductFilters(status = "draft") },
-                                label = { SingleLineLabel(if (isFa) "پیش‌نویس" else "Draft") },
-                            )
-                        }
-                        items(categories.take(10)) { cat ->
-                            FilterChip(
-                                selected = state.categoryFilter == cat.id,
-                                onClick = {
-                                    viewModel.updateProductFilters(
-                                        categoryId = if (state.categoryFilter == cat.id) null else cat.id
-                                    )
-                                },
-                                label = { SingleLineLabel(cat.name) },
-                            )
-                        }
-                    }
-
-                    val lastProductsLabel = remember(state.lastUpdatedAt, settings.calendarType, settings.language) {
-                        if (state.lastUpdatedAt > 0L) {
-                            com.example.core.localization.JalaliCalendar.formatTimestamp(
-                                state.lastUpdatedAt,
-                                calendarType = settings.calendarType,
-                                language = settings.language,
-                            )
-                        } else null
-                    }
-                    if (!isOnline) {
-                        OfflineBanner(lastSyncLabel = lastProductsLabel)
-                    } else if (!lastProductsLabel.isNullOrBlank()) {
-                        Text(
-                            text = if (isFa) "آخرین بروزرسانی: $lastProductsLabel" else "Updated: $lastProductsLabel",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                when {
-                    state.isLoading -> {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            repeat(5) { SkeletonBox(heightDp = 96) }
-                        }
-                    }
-                    state.error != null && state.items.isEmpty() -> {
-                        val err = state.error!!
-                        ErrorStateView(
-                            title = if (isFa) "خطا در دریافت محصولات" else "Failed to load products",
-                            message = err.message(settings.language),
-                            hint = err.hint(settings.language),
-                            onRetry = { viewModel.loadProducts(page = 1, refresh = true) },
-                        )
-                    }
-                    state.items.isEmpty() -> {
-                        EmptyStateView(
-                            title = if (isFa) "محصولی یافت نشد" else "No products found",
-                            subtitle = if (isFa) "اولین محصول را ایجاد کنید یا فیلترها را تغییر دهید." else "Create a product or adjust filters.",
-                        )
-                    }
-                    else -> {
-                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                            val columns = when {
-                                maxWidth >= 1040.dp -> 3
-                                maxWidth >= 620.dp -> 2
-                                else -> 1
-                            }
-                            LazyColumn(
-                                state = productsListState,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .widthIn(max = 1280.dp)
-                                    .align(Alignment.Center),
-                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 92.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                if (columns > 1) {
-                                    items(state.items.chunked(columns), key = { row -> row.joinToString("_") { it.id.toString() } }) { row ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        ) {
-                                            row.forEach { product ->
-                                                Box(modifier = Modifier.weight(1f)) {
-                                                    ProductRowCard(
-                                                        product = product,
-                                                        currency = currency,
-                                                        toToman = settings.convertIrrToToman,
-                                                        language = settings.language,
-                                                        onClick = { onOpenProduct(product.id) },
-                                                    )
-                                                }
-                                            }
-                                            repeat(columns - row.size) {
-                                                Spacer(Modifier.weight(1f))
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    items(state.items, key = { it.id }) { product ->
-                                        ProductRowCard(
-                                            product = product,
-                                            currency = currency,
-                                            toToman = settings.convertIrrToToman,
-                                            language = settings.language,
-                                            onClick = { onOpenProduct(product.id) },
-                                        )
-                                    }
-                                }
-                                if (state.page < state.totalPages) {
-                                    item {
-                                        Box(
-                                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            if (state.isLoadingMore) {
-                                                CircularProgressIndicator(modifier = Modifier.size(28.dp))
-                                            } else {
-                                                OutlinedButton(
-                                                    onClick = { viewModel.loadProducts(page = state.page + 1) },
-                                                    modifier = Modifier.heightIn(min = 48.dp),
-                                                ) {
-                                                    SingleLineLabel(if (isFa) "محصولات بیشتر" else "Load More")
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ProductRowCard(
-    product: Product,
-    currency: String,
-    toToman: Boolean,
-    language: AppLanguage,
-    onClick: () -> Unit,
-) {
-    val isFa = language == AppLanguage.FA
-    val fontScale = LocalDensity.current.fontScale
-    val priceText = CurrencyFormatter.formatRaw(
-        product.price.ifBlank { product.regularPrice },
-        currency,
-        toToman,
-        language,
+        onToggleStockFilter = { target ->
+            val next = if (state.stockFilter == target) "" else target
+            viewModel.updateProductFilters(stock = next)
+        },
+        onToggleStatusFilter = { target ->
+            val next = if (state.statusFilter == target) "any" else target
+            viewModel.updateProductFilters(status = next)
+        },
+        onToggleCategoryFilter = { categoryId ->
+            val next = if (state.categoryFilter == categoryId) null else categoryId
+            viewModel.updateProductFilters(categoryId = next)
+        },
+        onToggleSort = {
+            val nextDir = if (state.sortDir == "desc") "asc" else "desc"
+            viewModel.updateProductFilters(sortDir = nextDir)
+        },
+        onOpenProduct = onOpenProduct,
+        onCreateProduct = onCreateProduct,
     )
-    val soldText = if (product.totalSales > 0) {
-        if (isFa) "${PersianNumbers.formatDigits(product.totalSales.toString(), true)} فروش"
-        else "${product.totalSales} sold"
-    } else null
-    WooCard(
-        onClick = onClick,
-        modifier = Modifier.testTag("product_card_${product.id}"),
-    ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-            val stackPrice = shouldStackRow(maxWidth, fontScale, 330f)
-            val mainRow: @Composable (Modifier) -> Unit = { m ->
-                Row(
-                    modifier = m,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (product.primaryImageUrl.isNotBlank()) {
-                            AsyncImage(
-                                model = product.primaryImageUrl,
-                                contentDescription = product.name,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop,
-                            )
-                        } else {
-                            Icon(
-                                Icons.Outlined.Inventory2,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = product.name,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            StockStatusBadge(
-                                stockStatus = product.stockStatus,
-                                isFa = isFa,
-                                quantity = if (product.manageStock) product.stockQuantity else null,
-                            )
-                            if (product.type != "simple") {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    shape = RoundedCornerShape(6.dp),
-                                ) {
-                                    SingleLineLabel(
-                                        text = product.type,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    )
-                                }
-                            }
-                            if (product.status != "publish") {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    shape = RoundedCornerShape(6.dp),
-                                ) {
-                                    SingleLineLabel(
-                                        text = product.status,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    )
-                                }
-                            }
-                        }
-                        if (product.sku.isNotBlank()) {
-                            Text(
-                                text = "SKU: ${product.sku}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-            if (stackPrice) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    mainRow(Modifier.fillMaxWidth())
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(start = 76.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = priceText,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        if (soldText != null) {
-                            Text(
-                                text = soldText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    mainRow(Modifier.weight(1f))
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = priceText,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        if (soldText != null) {
-                            Text(
-                                text = soldText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
+
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
