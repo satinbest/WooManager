@@ -441,26 +441,40 @@ internal fun OrdersStatusFilterChip(
     isFa: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val reducedMotion = rememberReducedMotion()
     val duration = if (reducedMotion) 0 else WooMotion.FAST_MS
     val bg by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+        targetValue = when {
+            selected && enabled -> MaterialTheme.colorScheme.primary
+            selected && !enabled -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            else -> MaterialTheme.colorScheme.surface
+        },
         animationSpec = tween(duration, easing = WooMotion.EmphasizedDecel),
         label = "order_filter_bg",
     )
     val fg by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+        targetValue = when {
+            selected -> MaterialTheme.colorScheme.onPrimary
+            !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f)
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        },
         animationSpec = tween(duration, easing = WooMotion.EmphasizedDecel),
         label = "order_filter_fg",
     )
     val border by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        targetValue = when {
+            selected && enabled -> MaterialTheme.colorScheme.primary
+            selected && !enabled -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+            else -> MaterialTheme.colorScheme.outlineVariant
+        },
         animationSpec = tween(duration),
         label = "order_filter_border",
     )
     Surface(
         onClick = onClick,
+        enabled = enabled,
         shape = RoundedCornerShape(WooRadius.pill),
         color = bg,
         border = BorderStroke(1.dp, border),
@@ -476,7 +490,13 @@ internal fun OrdersStatusFilterChip(
                     modifier = Modifier
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(if (selected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f) else dotColor),
+                        .background(
+                            when {
+                                selected -> MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
+                                !enabled -> dotColor.copy(alpha = 0.45f)
+                                else -> dotColor
+                            },
+                        ),
                 )
             }
             SingleLineLabel(
