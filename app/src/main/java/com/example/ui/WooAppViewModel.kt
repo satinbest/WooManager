@@ -1121,18 +1121,22 @@ class WooAppViewModel(
     }
 
     // ---------------- Coupons, Categories, Reviews, System ----------------
-    fun loadCoupons(search: String = "") {
+    fun loadCoupons(search: String = "", force: Boolean = false) {
         val store = activeStore.value ?: return
         val cacheKey = "${store.id}:coupons:${search.trim()}"
-        if (search.isBlank() && _couponsState.value.items.isNotEmpty() && isFresh(cacheKey, LIST_TTL_MS)) return
-        launchDedup(cacheKey) {
+        if (!force && search.isBlank() && _couponsState.value.items.isNotEmpty() && isFresh(cacheKey, LIST_TTL_MS)) return
+        launchDedup(cacheKey, force = force) {
             _couponsState.update { it.copy(isLoading = true, error = null, searchQuery = search) }
             when (val res = container.repository.getCoupons(store, search = search)) {
                 is AppResult.Success -> {
+                    if (activeStore.value?.id != store.id) return@launchDedup
                     markFetched(cacheKey)
                     _couponsState.update { it.copy(items = res.data, isLoading = false, totalItems = res.totalItems) }
                 }
-                is AppResult.Error -> _couponsState.update { it.copy(isLoading = false, error = res.error) }
+                is AppResult.Error -> {
+                    if (activeStore.value?.id != store.id) return@launchDedup
+                    _couponsState.update { it.copy(isLoading = false, error = res.error) }
+                }
             }
         }
     }
