@@ -1,14 +1,23 @@
 package com.example.feature.orders
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,6 +48,7 @@ import com.example.core.common.CurrencyFormatter
 import com.example.core.common.ExternalActions
 import com.example.core.designsystem.*
 import com.example.core.localization.AppLanguage
+import com.example.core.localization.CalendarType
 import com.example.core.localization.JalaliCalendar
 import com.example.core.localization.LocalAppStrings
 import com.example.core.localization.PersianNumbers
@@ -46,7 +56,9 @@ import com.example.domain.model.BatchOrderStatusResult
 import com.example.domain.model.Order
 import com.example.domain.model.OrderNote
 import com.example.domain.model.OrderStatusHelper
+import com.example.domain.model.OrderStatusOption
 import com.example.domain.usecase.OrderTrackingHelper
+import com.example.ui.ListUiState
 import com.example.ui.WooAppViewModel
 import com.example.ui.theme.CrimsonError
 import com.example.ui.theme.StatusCompleted
@@ -59,7 +71,6 @@ fun OrdersScreen(
     viewModel: WooAppViewModel,
     onOpenOrder: (Long) -> Unit,
 ) {
-    val strings = LocalAppStrings.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val store by viewModel.activeStore.collectAsStateWithLifecycle()
     val state by viewModel.ordersState.collectAsStateWithLifecycle()
@@ -71,6 +82,7 @@ fun OrdersScreen(
         orderStatuses.associate { OrderStatusHelper.normalizeSlug(it.slug) to it.label }
     }
     val currency = store?.currencyCode ?: "IRR"
+    val canWrite = store?.canWrite != false
     val scope = rememberCoroutineScope()
     var showCreateDialog by remember { mutableStateOf(false) }
     var invoiceTargetOrder by remember { mutableStateOf<Order?>(null) }
@@ -97,11 +109,7 @@ fun OrdersScreen(
     val toggleOrderSelection: (Long) -> Unit = { id ->
         val next = if (id in selectedOrderIds) selectedOrderIds - id else selectedOrderIds + id
         selectedOrderIds = next
-        if (next.isEmpty()) {
-            isSelectionMode = false
-        } else {
-            isSelectionMode = true
-        }
+        isSelectionMode = next.isNotEmpty()
     }
 
     val exitSelectionMode: () -> Unit = {
@@ -116,400 +124,54 @@ fun OrdersScreen(
     val zoneId = remember(store?.timezone) {
         runCatching { ZoneId.of(store?.timezone ?: "UTC") }.getOrDefault(ZoneId.systemDefault())
     }
-    val ordersListState = rememberLazyListState()
-    val fontScale = LocalDensity.current.fontScale
 
-    Scaffold(
-        floatingActionButton = {
-            if (!isSelectionMode && isOnline && store?.canWrite != false) {
-                ExtendedFloatingActionButton(
-                    onClick = { showCreateDialog = true },
-                    icon = { Icon(Icons.Outlined.Add, contentDescription = null) },
-                    text = { SingleLineLabel(if (isFa) "سفارش جدید" else "New Order") },
-                    modifier = Modifier.testTag("create_order_fab"),
-                )
-            }
+    OrdersListContent(
+        state = state,
+        orderStatuses = orderStatuses,
+        statusLabels = statusLabels,
+        currency = currency,
+        language = settings.language,
+        calendarType = settings.calendarType,
+        convertIrrToToman = settings.convertIrrToToman,
+        zoneId = zoneId,
+        isOnline = isOnline,
+        canWrite = canWrite,
+        isSelectionMode = isSelectionMode,
+        selectedOrderIds = selectedOrderIds,
+        isApplyingBulkStatus = isApplyingBulkStatus,
+        onRefresh = { viewModel.loadOrders(page = 1, refresh = true) },
+        onLoadMore = { viewModel.loadOrders(page = state.page + 1) },
+        onSearchChange = { viewModel.updateOrderSearch(it) },
+        onStatusFilterChange = { viewModel.updateOrderFilter(status = it) },
+        onResetFilters = {
+            viewModel.updateOrderSearch("")
+            viewModel.updateOrderFilter(status = "any")
         },
-        bottomBar = {
-            if (isSelectionMode && selectedOrders.isNotEmpty()) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    tonalElevation = 4.dp,
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                    ) {
-                        val stackActions = shouldStackRow(maxWidth, fontScale, 320f)
-                        val canBulkStatus = isOnline && store?.canWrite != false && !isApplyingBulkStatus
-                        if (stackActions) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = { showBulkStatusDialog = true },
-                                    enabled = canBulkStatus,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag("orders_bulk_status_button"),
-                                ) {
-                                    Icon(Icons.Outlined.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    SingleLineLabel(if (isFa) "تغییر وضعیت" else "Status")
-                                }
-                                OutlinedButton(
-                                    onClick = { showBulkPdfDialog = true },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag("orders_bulk_pdf_button"),
-                                ) {
-                                    Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    SingleLineLabel(if (isFa) "PDF / برچسب" else "PDF / Labels")
-                                }
-                            }
-                        } else {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .widthIn(max = 720.dp)
-                                    .align(Alignment.Center),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Button(
-                                    onClick = { showBulkStatusDialog = true },
-                                    enabled = canBulkStatus,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("orders_bulk_status_button"),
-                                ) {
-                                    Icon(Icons.Outlined.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    SingleLineLabel(if (isFa) "تغییر وضعیت" else "Status")
-                                }
-                                OutlinedButton(
-                                    onClick = { showBulkPdfDialog = true },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("orders_bulk_pdf_button"),
-                                ) {
-                                    Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    SingleLineLabel(if (isFa) "PDF / برچسب" else "PDF / Labels")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        onToggleSort = {
+            val nextDir = if (state.sortDir == "desc") "asc" else "desc"
+            viewModel.updateOrderFilter(sortDir = nextDir)
         },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { padding ->
-        PullToRefreshBox(
-            isRefreshing = state.isRefreshing,
-            onRefresh = { viewModel.loadOrders(page = 1, refresh = true) },
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                // Header & Search
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 1200.dp)
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (isSelectionMode) {
-                        val allLoadedSelected = state.items.isNotEmpty() && state.items.all { it.id in selectedOrderIds }
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                IconButton(
-                                    onClick = exitSelectionMode,
-                                    modifier = Modifier.testTag("orders_exit_selection_button"),
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.Close,
-                                        contentDescription = if (isFa) "لغو انتخاب" else "Cancel selection",
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    )
-                                }
-                                Text(
-                                    text = if (isFa) {
-                                        "${PersianNumbers.formatDigits(selectedOrders.size.toString(), true)} سفارش انتخاب شد"
-                                    } else {
-                                        "${selectedOrders.size} selected"
-                                    },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(
-                                    onClick = {
-                                        selectedOrderIds = if (allLoadedSelected) {
-                                            emptySet()
-                                        } else {
-                                            state.items.map { it.id }.toSet()
-                                        }
-                                        if (selectedOrderIds.isEmpty()) isSelectionMode = false
-                                    },
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("orders_select_all_button"),
-                                ) {
-                                    SingleLineLabel(
-                                        if (allLoadedSelected) {
-                                            if (isFa) "پاک کردن" else "Clear"
-                                        } else {
-                                            if (isFa) "انتخاب همه" else "Select All"
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = strings.navOrders,
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (state.totalItems > 0) {
-                                    Text(
-                                        text = PersianNumbers.formatDigits("${state.totalItems}", isFa),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        isSelectionMode = true
-                                    },
-                                    modifier = Modifier.testTag("orders_multiselect_toggle"),
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.Checklist,
-                                        contentDescription = if (isFa) "انتخاب چندتایی" else "Multi-select",
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        val nextDir = if (state.sortDir == "desc") "asc" else "desc"
-                                        viewModel.updateOrderFilter(sortDir = nextDir)
-                                    },
-                                    modifier = Modifier.testTag("orders_sort_button"),
-                                ) {
-                                    Icon(Icons.Outlined.SwapVert, contentDescription = if (isFa) "مرتب‌سازی" else "Sort")
-                                }
-                            }
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = state.searchQuery,
-                        onValueChange = { viewModel.updateOrderSearch(it) },
-                        placeholder = { Text(if (isFa) "جستجو شماره سفارش یا نام مشتری..." else "Search order # or customer...") },
-                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (state.searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { viewModel.updateOrderSearch("") }) {
-                                    Icon(Icons.Outlined.Close, contentDescription = null)
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("orders_search_input"),
-                    )
-
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
-                            FilterChip(
-                                selected = state.statusFilter == "any",
-                                onClick = { viewModel.updateOrderFilter(status = "any") },
-                                label = { SingleLineLabel(strings.all, style = MaterialTheme.typography.labelMedium) },
-                                modifier = Modifier.testTag("orders_filter_any"),
-                            )
-                        }
-                        items(orderStatuses, key = { it.slug }) { opt ->
-                            val countSuffix = if (opt.count > 0) " (${PersianNumbers.formatDigits(opt.count.toString(), isFa)})" else ""
-                            val chipLabel = orderStatusStyle(opt.slug, isFa, opt.label).first + countSuffix
-                            FilterChip(
-                                selected = OrderStatusHelper.normalizeSlug(state.statusFilter) == opt.slug,
-                                onClick = { viewModel.updateOrderFilter(status = opt.slug) },
-                                label = { SingleLineLabel(chipLabel, style = MaterialTheme.typography.labelMedium) },
-                                modifier = Modifier.testTag("orders_filter_${opt.slug}"),
-                            )
-                        }
-                    }
-
-                    val lastOrdersLabel = remember(state.lastUpdatedAt, settings.calendarType, settings.language) {
-                        if (state.lastUpdatedAt > 0L) {
-                            JalaliCalendar.formatTimestamp(
-                                state.lastUpdatedAt,
-                                calendarType = settings.calendarType,
-                                language = settings.language,
-                            )
-                        } else null
-                    }
-                    if (!isOnline) {
-                        OfflineBanner(lastSyncLabel = lastOrdersLabel)
-                    } else if (!lastOrdersLabel.isNullOrBlank()) {
-                        Text(
-                            text = if (isFa) "آخرین بروزرسانی: $lastOrdersLabel" else "Updated: $lastOrdersLabel",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                when {
-                    state.isLoading -> {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            repeat(5) { SkeletonBox(heightDp = 92) }
-                        }
-                    }
-                    state.error != null && state.items.isEmpty() -> {
-                        val err = state.error!!
-                        ErrorStateView(
-                            title = if (isFa) "خطا در بارگذاری سفارش‌ها" else "Failed to load orders",
-                            message = err.message(settings.language),
-                            hint = err.hint(settings.language),
-                            onRetry = { viewModel.loadOrders(page = 1, refresh = true) },
-                        )
-                    }
-                    state.items.isEmpty() -> {
-                        EmptyStateView(
-                            title = if (isFa) "سفارشی یافت نشد" else "No orders found",
-                            subtitle = if (isFa) "فیلتر یا عبارت جستجو را تغییر دهید." else "Try adjusting filters or search terms.",
-                        )
-                    }
-                    else -> {
-                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                            val columns = if (maxWidth >= 660.dp) 2 else 1
-                            val orderRows = remember(state.items, columns) {
-                                state.items.chunked(columns)
-                            }
-                            LazyColumn(
-                                state = ordersListState,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .widthIn(max = 1200.dp)
-                                    .align(Alignment.TopCenter),
-                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 92.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                items(orderRows.size) { rowIndex ->
-                                    val rowItems = orderRows[rowIndex]
-                                    if (columns == 1) {
-                                        val order = rowItems.first()
-                                        OrderListCard(
-                                            order = order,
-                                            currency = currency,
-                                            isFa = isFa,
-                                            convertIrrToToman = settings.convertIrrToToman,
-                                            language = settings.language,
-                                            calendarType = settings.calendarType,
-                                            zoneId = zoneId,
-                                            customStatusLabel = statusLabels[OrderStatusHelper.normalizeSlug(order.status)],
-                                            isSelectionMode = isSelectionMode,
-                                            isSelected = order.id in selectedOrderIds,
-                                            onToggleSelect = { toggleOrderSelection(order.id) },
-                                            onOpenOrder = { onOpenOrder(order.id) },
-                                            onOpenInvoice = { invoiceTargetOrder = order },
-                                        )
-                                    } else {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        ) {
-                                            rowItems.forEach { order ->
-                                                Box(modifier = Modifier.weight(1f)) {
-                                                    OrderListCard(
-                                                        order = order,
-                                                        currency = currency,
-                                                        isFa = isFa,
-                                                        convertIrrToToman = settings.convertIrrToToman,
-                                                        language = settings.language,
-                                                        calendarType = settings.calendarType,
-                                                        zoneId = zoneId,
-                                                        customStatusLabel = statusLabels[OrderStatusHelper.normalizeSlug(order.status)],
-                                                        isSelectionMode = isSelectionMode,
-                                                        isSelected = order.id in selectedOrderIds,
-                                                        onToggleSelect = { toggleOrderSelection(order.id) },
-                                                        onOpenOrder = { onOpenOrder(order.id) },
-                                                        onOpenInvoice = { invoiceTargetOrder = order },
-                                                    )
-                                                }
-                                            }
-                                            if (rowItems.size < columns) {
-                                                Spacer(modifier = Modifier.weight(1f))
-                                            }
-                                        }
-                                    }
-                                }
-                                if (state.page < state.totalPages) {
-                                    item {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 8.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            if (state.isLoadingMore) {
-                                                CircularProgressIndicator(modifier = Modifier.size(28.dp))
-                                            } else {
-                                                OutlinedButton(
-                                                    onClick = { viewModel.loadOrders(page = state.page + 1) },
-                                                    modifier = Modifier.heightIn(min = 48.dp),
-                                                ) {
-                                                    SingleLineLabel(if (isFa) "سفارش‌های بیشتر" else "Load More")
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+        onEnterSelectionMode = { isSelectionMode = true },
+        onExitSelectionMode = exitSelectionMode,
+        onToggleSelectOrder = toggleOrderSelection,
+        onToggleSelectAll = {
+            val allLoadedSelected = state.items.isNotEmpty() && state.items.all { it.id in selectedOrderIds }
+            selectedOrderIds = if (allLoadedSelected) {
+                emptySet()
+            } else {
+                state.items.map { it.id }.toSet()
             }
-        }
-    }
+            if (selectedOrderIds.isEmpty()) isSelectionMode = false
+        },
+        onCreateOrderClick = { showCreateDialog = true },
+        onOpenOrder = onOpenOrder,
+        onOpenInvoice = { invoiceTargetOrder = it },
+        onBulkStatusClick = { showBulkStatusDialog = true },
+        onBulkPdfClick = { showBulkPdfDialog = true },
+    )
 
     if (showCreateDialog && store != null) {
+        val activeStore = store ?: return
         CreateOrderDialog(
             isFa = isFa,
             products = productsState.items,
@@ -517,7 +179,7 @@ fun OrdersScreen(
             onSubmit = { firstName, lastName, email, phone, address, city, productId, qty, note ->
                 scope.launch {
                     val res = viewModel.container.repository.createOrder(
-                        store = store!!,
+                        store = activeStore,
                         firstName = firstName,
                         lastName = lastName,
                         email = email,
@@ -645,165 +307,354 @@ fun OrdersScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+private enum class OrdersViewState {
+    Loading, Error, Empty, Populated
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OrderListCard(
-    order: Order,
+internal fun OrdersListContent(
+    state: ListUiState<Order>,
+    orderStatuses: List<OrderStatusOption>,
+    statusLabels: Map<String, String>,
     currency: String,
-    isFa: Boolean,
-    convertIrrToToman: Boolean,
     language: AppLanguage,
-    calendarType: com.example.core.localization.CalendarType,
+    calendarType: CalendarType,
+    convertIrrToToman: Boolean,
     zoneId: ZoneId,
-    customStatusLabel: String?,
+    isOnline: Boolean,
+    canWrite: Boolean,
     isSelectionMode: Boolean,
-    isSelected: Boolean,
-    onToggleSelect: () -> Unit,
-    onOpenOrder: () -> Unit,
-    onOpenInvoice: () -> Unit,
+    selectedOrderIds: Set<Long>,
+    isApplyingBulkStatus: Boolean,
+    onRefresh: () -> Unit,
+    onLoadMore: () -> Unit,
+    onSearchChange: (String) -> Unit,
+    onStatusFilterChange: (String) -> Unit,
+    onResetFilters: () -> Unit,
+    onToggleSort: () -> Unit,
+    onEnterSelectionMode: () -> Unit,
+    onExitSelectionMode: () -> Unit,
+    onToggleSelectOrder: (Long) -> Unit,
+    onToggleSelectAll: () -> Unit,
+    onCreateOrderClick: () -> Unit,
+    onOpenOrder: (Long) -> Unit,
+    onOpenInvoice: (Order) -> Unit,
+    onBulkStatusClick: () -> Unit,
+    onBulkPdfClick: () -> Unit,
 ) {
-    val fontScale = LocalDensity.current.fontScale
-    val formattedTotal = CurrencyFormatter.format(
-        order.total,
-        order.currency.ifBlank { currency },
-        convertIrrToToman,
-        language,
-    )
-    val border = if (isSelected) {
-        BorderStroke(1.8.dp, MaterialTheme.colorScheme.primary)
-    } else {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+    val strings = LocalAppStrings.current
+    val isFa = language == AppLanguage.FA
+    val reducedMotion = rememberReducedMotion()
+    val transitionDuration = if (reducedMotion) 0 else WooMotion.STANDARD_MS
+    val ordersListState = rememberLazyListState()
+    val selectedCount = remember(state.items, selectedOrderIds) {
+        state.items.count { it.id in selectedOrderIds }
     }
-    val containerColor = if (isSelected) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
-    } else {
-        MaterialTheme.colorScheme.surface
-    }
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = containerColor,
-        border = border,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .combinedClickable(
-                onClick = { if (isSelectionMode) onToggleSelect() else onOpenOrder() },
-                onLongClick = { onToggleSelect() },
+    val allLoadedSelected = state.items.isNotEmpty() && state.items.all { it.id in selectedOrderIds }
+    val hasActiveFilter = state.searchQuery.isNotBlank() ||
+        (state.statusFilter.isNotBlank() && state.statusFilter != "any")
+    val lastOrdersLabel = remember(state.lastUpdatedAt, calendarType, language) {
+        if (state.lastUpdatedAt > 0L) {
+            JalaliCalendar.formatTimestamp(
+                state.lastUpdatedAt,
+                calendarType = calendarType,
+                language = language,
             )
-            .testTag("order_card_${order.id}"),
-    ) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-        ) {
-            val stackPrice = shouldStackRow(maxWidth, fontScale, 320f)
-            val badgesHeader: @Composable () -> Unit = {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (isSelectionMode) {
-                        Checkbox(
-                            checked = isSelected,
-                            onCheckedChange = null,
-                            modifier = Modifier.testTag("order_checkbox_${order.id}"),
-                        )
-                    }
-                    Text(
-                        text = "#${PersianNumbers.formatDigits(order.number, isFa)}",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        softWrap = false,
-                    )
-                    OrderStatusBadge(
-                        status = order.status,
-                        isFa = isFa,
-                        customLabel = customStatusLabel,
-                    )
-                    if (order.isGuest) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(6.dp),
-                        ) {
-                            SingleLineLabel(
-                                text = if (isFa) "مهمان" else "Guest",
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
-                }
-            }
-            Column(modifier = Modifier.fillMaxWidth()) {
-                if (stackPrice) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        badgesHeader()
-                        Text(
-                            text = formattedTotal,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            badgesHeader()
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = formattedTotal,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = order.customerDisplayName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+        } else null
+    }
+    val viewState = when {
+        state.isLoading -> OrdersViewState.Loading
+        state.error != null && state.items.isEmpty() -> OrdersViewState.Error
+        state.items.isEmpty() -> OrdersViewState.Empty
+        else -> OrdersViewState.Populated
+    }
+
+    Scaffold(
+        floatingActionButton = {
+            AnimatedVisibility(
+                visible = !isSelectionMode && isOnline && canWrite,
+                enter = fadeIn(tween(if (reducedMotion) 0 else WooMotion.FAST_MS)) + scaleIn(initialScale = 0.85f),
+                exit = fadeOut(tween(if (reducedMotion) 0 else 120)) + scaleOut(targetScale = 0.85f),
+            ) {
+                ExtendedFloatingActionButton(
+                    onClick = onCreateOrderClick,
+                    shape = RoundedCornerShape(WooRadius.card),
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    icon = { Icon(Icons.Outlined.Add, contentDescription = null) },
+                    text = { SingleLineLabel(if (isFa) "سفارش جدید" else "New Order") },
+                    modifier = Modifier.testTag("create_order_fab"),
                 )
-                Spacer(Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+            }
+        },
+        bottomBar = {
+            AnimatedVisibility(
+                visible = isSelectionMode && selectedCount > 0,
+                enter = if (reducedMotion) fadeIn(tween(0)) else slideInVertically(tween(WooMotion.STANDARD_MS, easing = WooMotion.EmphasizedDecel)) { it } + fadeIn(tween(WooMotion.FAST_MS)),
+                exit = if (reducedMotion) fadeOut(tween(0)) else slideOutVertically(tween(180)) { it } + fadeOut(tween(140)),
+            ) {
+                OrdersBulkActionBar(
+                    canBulkStatus = isOnline && canWrite && !isApplyingBulkStatus,
+                    isFa = isFa,
+                    onBulkStatus = onBulkStatusClick,
+                    onBulkPdf = onBulkPdfClick,
+                )
+            }
+        },
+        containerColor = MaterialTheme.colorScheme.background,
+    ) { padding ->
+        PullToRefreshBox(
+            isRefreshing = state.isRefreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                // Header, Search, Filters & Sync Status
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 1200.dp)
+                        .padding(horizontal = WooSpacing.screenHorizontal, vertical = WooSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = JalaliCalendar.formatDateTime(
-                                order.dateCreated, zoneId, calendarType, language,
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = if (isFa) "${PersianNumbers.formatDigits(order.lineItems.sumOf { it.quantity }.toString(), true)} قلم کالا"
-                            else "${order.lineItems.sumOf { it.quantity }} items",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (!isSelectionMode) {
-                        IconButton(
-                            onClick = onOpenInvoice,
-                            modifier = Modifier.testTag("order_card_invoice_${order.id}"),
-                        ) {
-                            Icon(
-                                Icons.Outlined.ReceiptLong,
-                                contentDescription = if (isFa) "صدور فاکتور PDF" else "Invoice PDF",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp),
+                    AnimatedContent(
+                        targetState = isSelectionMode,
+                        transitionSpec = {
+                            if (reducedMotion) {
+                                fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                            } else {
+                                (fadeIn(tween(WooMotion.FAST_MS, easing = WooMotion.EmphasizedDecel)) +
+                                    slideInVertically(tween(WooMotion.FAST_MS, easing = WooMotion.EmphasizedDecel)) { -it / 4 }) togetherWith
+                                    (fadeOut(tween(120)) + slideOutVertically(tween(120)) { it / 5 })
+                            }
+                        },
+                        label = "orders_header_mode",
+                    ) { selectionActive ->
+                        if (selectionActive) {
+                            OrdersSelectionTopBar(
+                                selectedCount = selectedCount,
+                                allLoadedSelected = allLoadedSelected,
+                                isFa = isFa,
+                                onExitSelection = onExitSelectionMode,
+                                onToggleSelectAll = onToggleSelectAll,
                             )
+                        } else {
+                            OrdersListHeader(
+                                title = strings.navOrders,
+                                totalItems = state.totalItems,
+                                sortDir = state.sortDir,
+                                isFa = isFa,
+                                onEnterSelectionMode = onEnterSelectionMode,
+                                onToggleSort = onToggleSort,
+                            )
+                        }
+                    }
+
+                    OrdersSearchBar(
+                        query = state.searchQuery,
+                        isFa = isFa,
+                        onQueryChange = onSearchChange,
+                    )
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item(key = "filter_any") {
+                            OrdersStatusFilterChip(
+                                label = strings.all,
+                                count = null,
+                                dotColor = null,
+                                selected = state.statusFilter == "any" || state.statusFilter.isBlank(),
+                                isFa = isFa,
+                                onClick = { onStatusFilterChange("any") },
+                                modifier = Modifier.testTag("orders_filter_any"),
+                            )
+                        }
+                        itemsIndexed(
+                            items = orderStatuses,
+                            key = { index, opt -> "${opt.slug}_$index" },
+                        ) { _, opt ->
+                            val (label, dotColor) = orderStatusStyle(opt.slug, isFa, opt.label)
+                            OrdersStatusFilterChip(
+                                label = label,
+                                count = opt.count.takeIf { it > 0 },
+                                dotColor = dotColor,
+                                selected = OrderStatusHelper.normalizeSlug(state.statusFilter) == opt.slug,
+                                isFa = isFa,
+                                onClick = { onStatusFilterChange(opt.slug) },
+                                modifier = Modifier.testTag("orders_filter_${opt.slug}"),
+                            )
+                        }
+                    }
+
+                    OrdersSyncStatusBar(
+                        isOnline = isOnline,
+                        lastSyncLabel = lastOrdersLabel,
+                        isFa = isFa,
+                    )
+                }
+
+                AnimatedContent(
+                    targetState = viewState,
+                    transitionSpec = {
+                        if (reducedMotion) {
+                            fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                        } else {
+                            fadeIn(tween(transitionDuration, easing = WooMotion.EmphasizedDecel)) togetherWith
+                                fadeOut(tween(140))
+                        }
+                    },
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    label = "orders_view_state",
+                ) { currentView ->
+                    when (currentView) {
+                        OrdersViewState.Loading -> {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.TopCenter,
+                            ) {
+                                OrdersListLoadingSkeleton()
+                            }
+                        }
+                        OrdersViewState.Error -> {
+                            val err = state.error
+                            if (err != null) {
+                                ErrorStateView(
+                                    title = if (isFa) "خطا در بارگذاری سفارش‌ها" else "Failed to load orders",
+                                    message = err.message(language),
+                                    hint = err.hint(language),
+                                    onRetry = onRefresh,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                        OrdersViewState.Empty -> {
+                            EmptyStateView(
+                                title = if (isFa) "سفارشی یافت نشد" else "No orders found",
+                                subtitle = if (hasActiveFilter) {
+                                    if (isFa) "فیلتر یا عبارت جستجو را تغییر دهید." else "Try adjusting filters or search terms."
+                                } else {
+                                    if (isFa) "هنوز سفارشی در این فروشگاه ثبت نشده است." else "No orders have been placed in this store yet."
+                                },
+                                actionLabel = if (hasActiveFilter) {
+                                    if (isFa) "پاک کردن فیلترها" else "Clear filters"
+                                } else null,
+                                onAction = if (hasActiveFilter) onResetFilters else null,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        OrdersViewState.Populated -> {
+                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                val columns = if (maxWidth >= 660.dp) 2 else 1
+                                val orderRows = remember(state.items, columns) {
+                                    state.items.chunked(columns)
+                                }
+                                LazyColumn(
+                                    state = ordersListState,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .widthIn(max = 1200.dp)
+                                        .align(Alignment.TopCenter)
+                                        .testTag("orders_list"),
+                                    contentPadding = PaddingValues(
+                                        start = WooSpacing.screenHorizontal,
+                                        end = WooSpacing.screenHorizontal,
+                                        bottom = 96.dp,
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    itemsIndexed(
+                                        items = orderRows,
+                                        key = { rowIndex, rowItems ->
+                                            if (columns == 1) {
+                                                "order_${rowItems.first().id}_$rowIndex"
+                                            } else {
+                                                "row_${rowIndex}_${rowItems.joinToString("_") { it.id.toString() }}"
+                                            }
+                                        },
+                                    ) { _, rowItems ->
+                                        if (columns == 1) {
+                                            val order = rowItems.first()
+                                            RefinedOrderListCard(
+                                                order = order,
+                                                currency = currency,
+                                                isFa = isFa,
+                                                convertIrrToToman = convertIrrToToman,
+                                                language = language,
+                                                calendarType = calendarType,
+                                                zoneId = zoneId,
+                                                customStatusLabel = statusLabels[OrderStatusHelper.normalizeSlug(order.status)],
+                                                isSelectionMode = isSelectionMode,
+                                                isSelected = order.id in selectedOrderIds,
+                                                onToggleSelect = { onToggleSelectOrder(order.id) },
+                                                onOpenOrder = { onOpenOrder(order.id) },
+                                                onOpenInvoice = { onOpenInvoice(order) },
+                                                modifier = if (reducedMotion) Modifier else Modifier.animateItem(),
+                                            )
+                                        } else {
+                                            Row(
+                                                modifier = (if (reducedMotion) Modifier else Modifier.animateItem())
+                                                    .fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                rowItems.forEach { order ->
+                                                    Box(modifier = Modifier.weight(1f)) {
+                                                        RefinedOrderListCard(
+                                                            order = order,
+                                                            currency = currency,
+                                                            isFa = isFa,
+                                                            convertIrrToToman = convertIrrToToman,
+                                                            language = language,
+                                                            calendarType = calendarType,
+                                                            zoneId = zoneId,
+                                                            customStatusLabel = statusLabels[OrderStatusHelper.normalizeSlug(order.status)],
+                                                            isSelectionMode = isSelectionMode,
+                                                            isSelected = order.id in selectedOrderIds,
+                                                            onToggleSelect = { onToggleSelectOrder(order.id) },
+                                                            onOpenOrder = { onOpenOrder(order.id) },
+                                                            onOpenInvoice = { onOpenInvoice(order) },
+                                                        )
+                                                    }
+                                                }
+                                                if (rowItems.size < columns) {
+                                                    Spacer(modifier = Modifier.weight(1f))
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (state.page < state.totalPages) {
+                                        item(key = "orders_load_more") {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 8.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                if (state.isLoadingMore) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(28.dp),
+                                                        strokeWidth = 2.5.dp,
+                                                    )
+                                                } else {
+                                                    OutlinedButton(
+                                                        onClick = onLoadMore,
+                                                        shape = RoundedCornerShape(WooRadius.pill),
+                                                        modifier = Modifier
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("orders_load_more_button"),
+                                                    ) {
+                                                        SingleLineLabel(if (isFa) "سفارش‌های بیشتر" else "Load More")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -811,6 +662,7 @@ private fun OrderListCard(
         }
     }
 }
+
 
 @Composable
 private fun CreateOrderDialog(
