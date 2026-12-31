@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.33 (2026-12-31)
+- رفع ریشه‌ای فاصله خالی اضافی بالای صفحه سفارش‌ها و ناهماهنگی حاشیه‌های سیستمی (`WindowInsets`) در سراسر اپلیکیشن بدون تغییر طراحی بصری و با حفظ کامل تجربه داشبورد و `enableEdgeToEdge()`.
+- استخراج و متمرکزسازی مالکیت حاشیه‌های امن در `WooShellFrame` (`MainActivity.kt`): مصرف صریح `WindowInsets.safeDrawing` پس از اعمال `padding(innerPadding)` پیش از محتوای `NavHost` تا هیچ `Scaffold` تودرتو، `TopAppBar` یا مادیفایرهای `navigationBarsPadding()` / `statusBarsPadding()` / `imePadding()` حاشیه‌های نوار وضعیت، بریدگی نمایشگر (cutout)، نوار ناوبری یا کیبورد را دوبار اعمال نکنند.
+- رفع اعمال مضاعف حاشیه عمودی و شروع (`Start`) در `NavigationRail` تبلت‌ها و جلوگیری از تکرار بریدگی کنار `NavigationRail` در `Scaffold` مجاور؛ همچنین پشتیبانی از `displayCutout` در `NavigationBar` افقی.
+- تنظیم صریح `contentWindowInsets = WindowInsets(0, 0, 0, 0)` روی `Scaffold` تودرتوی تب‌های سفارش‌ها، محصولات و مشتریان برای جلوگیری از هرگونه پرش تک‌فریم هنگام جابه‌جایی تب‌ها.
+- اصلاح جمع‌شدن هم‌زمان نوار ناوبری و کیبورد در `EditorStickySaveBar` (با `WindowInsets.navigationBars.union(WindowInsets.ime)`) و صفحه اتصال فروشگاه (`safeDrawingPadding()`) و افزودن `safeDrawingPadding()` به صفحه مستقل قفل بیومتریک (`BiometricLockScreen`).
+- افزودن تست‌های رگرسیون قابل اندازه‌گیری چیدمان در `WindowInsetsConsistencyTest.kt` و افزایش نسخه به `versionCode = 34` / `versionName = "1.0.33"`.
+
 ## 1.0.32 (2026-12-31)
 - جایگزینی تنظیم دستی مخزن گیت‌هاب با تجربه بروزرسانی خودکار و یکپارچه متصل به مخزن رسمی `satinbest/WooManager` بدون نیاز به پیکربندی کاربر و بدون پذیرش مخزن یا لینک دانلود دلخواه.
 - ارتقای `GitHubUpdateChecker`: رد کردن نسخه‌های پیش‌انتشار (`prerelease`) و پیش‌نویس (`draft`)، اعتبارسنجی دقیق HTTPS و نام امن و محدود فایل `.apk`، مدیریت خطاهای `Rate Limit` (`403`/`429`)، آفلاین، نبود نسخه، نبود APK و پاسخ نامعتبر، حفظ اطلاعات آخرین نسخه تأییدشده هنگام خطا و محدودسازی نرخ بررسی خودکار هنگام اجرای برنامه.

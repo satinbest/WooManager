@@ -371,6 +371,7 @@ internal fun OrdersListContent(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
             AnimatedVisibility(
                 visible = !isSelectionMode && isOnline && canWrite,

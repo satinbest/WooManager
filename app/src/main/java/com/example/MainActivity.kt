@@ -758,4 +758,66 @@ private fun WooMainShell(
             }
         }
     }
+
+/**
+ * Single authoritative WindowInsets owner for the authenticated app shell.
+ *
+ * - When the NavigationRail is shown (`useRail && showChrome`), the rail owns
+ *   `safeDrawing` on `Vertical + Start` directly via its `windowInsets` parameter
+ *   (painting edge-to-edge without double padding), and the sibling Scaffold owns
+ *   `safeDrawing` on `Vertical + End` so start display cutouts are never duplicated.
+ * - When using the bottom NavigationBar (`!useRail && showChrome`), the bar owns
+ *   `safeDrawing` on `Horizontal + Bottom` (including landscape cutouts).
+ * - Destination content receives `padding(innerPadding)` followed by
+ *   `consumeWindowInsets(safeDrawingInsets)` so nested Scaffolds, TopAppBars,
+ *   dual-mode StoreConnect, and bottom/IME modifiers never re-apply already-handled
+ *   status bars, navigation bars, display cutouts, or keyboard insets.
+ */
+@Composable
+internal fun WooShellFrame(
+    useRail: Boolean,
+    showChrome: Boolean,
+    safeDrawingInsets: WindowInsets = WindowInsets.safeDrawing,
+    snackbarHost: @Composable () -> Unit = {},
+    rail: @Composable (WindowInsets) -> Unit = {},
+    bottomBar: @Composable (WindowInsets) -> Unit = {},
+    content: @Composable (Modifier) -> Unit,
+) {
+    Row(modifier = Modifier.fillMaxSize()) {
+        if (useRail && showChrome) {
+            rail(safeDrawingInsets.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start))
+            VerticalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+            )
+        }
+
+        val shellContentInsets = if (useRail && showChrome) {
+            safeDrawingInsets.only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
+        } else {
+            safeDrawingInsets
+        }
+
+        Scaffold(
+            modifier = Modifier
+                .weight(1f)
+                .testTag("woo_shell_scaffold"),
+            snackbarHost = snackbarHost,
+            contentWindowInsets = shellContentInsets,
+            bottomBar = {
+                if (!useRail && showChrome) {
+                    bottomBar(safeDrawingInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                }
+            },
+        ) { innerPadding ->
+            content(
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .consumeWindowInsets(safeDrawingInsets)
+                    .testTag("woo_shell_content"),
+            )
+        }
+    }
 }
+
