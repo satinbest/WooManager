@@ -1,7 +1,9 @@
 package com.example
 
+import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.exclude
@@ -17,12 +19,14 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -32,6 +36,11 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.lifecycle.SavedStateHandle
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import androidx.work.WorkManager
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -53,6 +62,7 @@ import com.example.feature.updates.AppUpdateContent
 import com.example.ui.AppUpdateUiState
 import com.example.ui.DashboardUiState
 import com.example.ui.ListUiState
+import com.example.ui.WooAppViewModel
 import com.example.ui.theme.WooManagerTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -529,5 +539,181 @@ class WindowInsetsConsistencyTest {
         assertEquals(12f, rtlBounds.left.value, 1f)
         assertEquals(304f, rtlBounds.right.value, 1f)
         assertEquals(30f, rtlBounds.top.value, 1f)
+    }
+
+    private fun ensureWorkManagerInitialized(app: Application) {
+        if (!WorkManager.isInitialized()) {
+            WorkManager.initialize(
+                app,
+                Configuration.Builder()
+                    .setMinimumLoggingLevel(android.util.Log.DEBUG)
+                    .build(),
+            )
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w393dp-h800dp-mdpi")
+    fun productionWooMainShell_usesWooShellFrame_andAlignsTabsWithoutDuplicateTopInset() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        ensureWorkManagerInitialized(app)
+        val vm = WooAppViewModel(AppContainer(app), SavedStateHandle())
+        val statusBar = 40.dp
+        val navBar = 28.dp
+
+        composeRule.setContent {
+            TestEnv(language = AppLanguage.FA) {
+                val snackbarHostState = remember { SnackbarHostState() }
+                Box(modifier = Modifier.size(width = 393.dp, height = 800.dp)) {
+                    WooMainShell(
+                        viewModel = vm,
+                        snackbarHostState = snackbarHostState,
+                        isRtl = true,
+                        safeDrawingInsets = WindowInsets(top = statusBar, bottom = navBar),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Directly fails if WooMainShell stops delegating to WooShellFrame
+        composeRule.onNodeWithTag("woo_shell_scaffold").assertIsDisplayed()
+        composeRule.onNodeWithTag("woo_shell_content").assertIsDisplayed()
+        composeRule.onNodeWithTag("woo_shell_bottom_bar").assertIsDisplayed()
+
+        val barBounds = composeRule.onNodeWithTag("woo_shell_bottom_bar").getUnclippedBoundsInRoot()
+        val dashShellBounds = composeRule.onNodeWithTag("woo_shell_content").getUnclippedBoundsInRoot()
+        val dashListBounds = composeRule.onNodeWithTag("dashboard_list").getUnclippedBoundsInRoot()
+
+        assertEquals(statusBar.value, dashShellBounds.top.value, 1f)
+        assertEquals(dashShellBounds.top.value, dashListBounds.top.value, 1f)
+        assertTrue(dashShellBounds.bottom.value <= barBounds.top.value + 1f)
+        assertEquals((80.dp + navBar).value, (barBounds.bottom - barBounds.top).value, 1f)
+
+        // Switch to Orders via production NavigationBar
+        composeRule.onNodeWithTag("nav_orders").performClick()
+        composeRule.waitForIdle()
+
+        val ordersShellBounds = composeRule.onNodeWithTag("woo_shell_content").getUnclippedBoundsInRoot()
+        val ordersSortBounds = composeRule.onNodeWithTag("orders_sort_button").getUnclippedBoundsInRoot()
+        assertEquals(dashShellBounds.top.value, ordersShellBounds.top.value, 1f)
+        assertEquals(dashShellBounds.bottom.value, ordersShellBounds.bottom.value, 1f)
+        assertEquals(
+            "Production Orders header must start at statusBar + 12dp without duplicate status-bar inset",
+            (statusBar + 12.dp).value,
+            ordersSortBounds.top.value,
+            2f,
+        )
+        assertTrue(ordersShellBounds.bottom.value <= barBounds.top.value + 1f)
+
+        // Switch to Products via production NavigationBar
+        composeRule.onNodeWithTag("nav_products").performClick()
+        composeRule.waitForIdle()
+
+        val productsShellBounds = composeRule.onNodeWithTag("woo_shell_content").getUnclippedBoundsInRoot()
+        assertEquals(dashShellBounds.top.value, productsShellBounds.top.value, 1f)
+        assertEquals(dashShellBounds.bottom.value, productsShellBounds.bottom.value, 1f)
+
+        // Switch to Customers via production NavigationBar
+        composeRule.onNodeWithTag("nav_customers").performClick()
+        composeRule.waitForIdle()
+
+        val customersShellBounds = composeRule.onNodeWithTag("woo_shell_content").getUnclippedBoundsInRoot()
+        assertEquals(dashShellBounds.top.value, customersShellBounds.top.value, 1f)
+        assertEquals(dashShellBounds.bottom.value, customersShellBounds.bottom.value, 1f)
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h600dp-mdpi")
+    fun productionWooMainShell_usesWooShellFrameRail_onTabletInRtl() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        ensureWorkManagerInitialized(app)
+        val vm = WooAppViewModel(AppContainer(app), SavedStateHandle())
+        val statusBar = 28.dp
+        val navBar = 20.dp
+        val cutoutLeft = 24.dp
+        val cutoutRight = 12.dp
+
+        composeRule.setContent {
+            TestEnv(language = AppLanguage.FA) {
+                val snackbarHostState = remember { SnackbarHostState() }
+                Box(modifier = Modifier.size(width = 840.dp, height = 600.dp)) {
+                    WooMainShell(
+                        viewModel = vm,
+                        snackbarHostState = snackbarHostState,
+                        isRtl = true,
+                        safeDrawingInsets = WindowInsets(
+                            left = cutoutLeft,
+                            top = statusBar,
+                            right = cutoutRight,
+                            bottom = navBar,
+                        ),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val railBounds = composeRule.onNodeWithTag("woo_shell_rail").getUnclippedBoundsInRoot()
+        val contentBounds = composeRule.onNodeWithTag("woo_shell_content").getUnclippedBoundsInRoot()
+
+        assertEquals(0f, railBounds.top.value, 1f)
+        assertEquals(600f, railBounds.bottom.value, 1f)
+        assertEquals(railBounds.left.value - 1f, contentBounds.right.value, 1f)
+        assertEquals(cutoutLeft.value, contentBounds.left.value, 1f)
+        assertEquals(statusBar.value, contentBounds.top.value, 1f)
+        assertEquals((600.dp - navBar).value, contentBounds.bottom.value, 1f)
+    }
+
+    @Test
+    fun consumeInnerPadding_matchesExactShellPadding_andDiffersFromBlanketSafeDrawing() {
+        val statusBar = 40.dp
+        val navBar = 28.dp
+        var shellConsumedBottomPx = -1
+        var shellRemainingLargerBottomPx = -1
+        var partialRemainingTopPx = -1
+
+        composeRule.setContent {
+            TestEnv(language = AppLanguage.EN) {
+                val density = LocalDensity.current
+                val safe = WindowInsets(top = statusBar, bottom = navBar)
+                val largerBottom = WindowInsets(bottom = 108.dp)
+
+                Box(modifier = Modifier.size(width = 393.dp, height = 800.dp)) {
+                    WooShellFrame(
+                        useRail = false,
+                        showChrome = true,
+                        safeDrawingInsets = safe,
+                        bottomBar = { barInsets ->
+                            NavigationBar(windowInsets = barInsets) {}
+                        },
+                    ) { contentModifier ->
+                        Box(
+                            modifier = contentModifier.onConsumedWindowInsetsChanged { consumed ->
+                                // innerPadding.bottom is 80 + 28 = 108dp (larger than safeDrawing.bottom = 28dp)
+                                shellConsumedBottomPx = consumed.getBottom(density)
+                                shellRemainingLargerBottomPx = largerBottom.exclude(consumed).getBottom(density)
+                            },
+                        )
+                    }
+
+                    // Proof of difference: consuming only actual PaddingValues(top = 20dp) leaves 20dp unconsumed
+                    // rather than falsely reporting 0dp remaining as a blanket consumeWindowInsets(safe) would.
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 20.dp)
+                            .consumeWindowInsets(PaddingValues(top = 20.dp))
+                            .onConsumedWindowInsetsChanged { consumed ->
+                                partialRemainingTopPx = safe.exclude(consumed).getTop(density)
+                            },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(108, shellConsumedBottomPx)
+        assertEquals(0, shellRemainingLargerBottomPx)
+        assertEquals(20, partialRemainingTopPx)
     }
 }

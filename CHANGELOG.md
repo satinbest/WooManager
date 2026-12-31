@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.34 (2026-12-31)
+- رفع خطای کامپایل CI در `MainActivity.kt` (کامیت `c3ce2bd`): اصلاح آکولاد بستهٔ جاافتاده در پایان `WooMainShell` که باعث تفسیر اشتباه `WooShellFrame` به‌عنوان تابع محلی (`Modifier 'internal' is not applicable to 'local function'`) و خطای سینتکس می‌شد.
+- تکمیل یکپارچه‌سازی واقعی `WooShellFrame` در مسیر تولید `WooMainShell`: جایگزینی کامل بلوک قدیمی `Row`، `NavigationRail`، `Scaffold` و `NavHost` با اسلات‌های `WooShellFrame` بدون ایجاد `Scaffold` مضاعف و با حفظ کامل رفتار، تب‌ها، انیمیشن‌ها، مسیرهای ناوبری و `testTag`ها.
+- دقیق‌سازی مصرف `WindowInsets` در `WooShellFrame`: استفاده از `consumeWindowInsets(innerPadding)` به‌همراه `consumeWindowInsets(safeDrawingInsets.only(WindowInsetsSides.Start))` فقط هنگام نمایش `NavigationRail` تا میزان مصرف حاشیه‌ها دقیقاً منطبق بر padding واقعی اعمال‌شده توسط پوسته باشد.
+- بازگردانی `contentWindowInsets = WindowInsets(0, 0, 0, 0)` روی `Scaffold` تودرتوی صفحه محصولات (`ProductsListComponents.kt`).
+- افزودن تست‌های رگرسیون مسیر تولید `WooMainShell` (داشبورد، سفارش‌ها، محصولات، مشتریان و `NavigationRail` تبلت) و تست تفکیک `consumeWindowInsets(innerPadding)` از مصرف کلی در `WindowInsetsConsistencyTest.kt` و افزایش نسخه به `versionCode = 35` / `versionName = "1.0.34"`.
+
 ## 1.0.33 (2026-12-31)
 - رفع ریشه‌ای فاصله خالی اضافی بالای صفحه سفارش‌ها و ناهماهنگی حاشیه‌های سیستمی (`WindowInsets`) در سراسر اپلیکیشن بدون تغییر طراحی بصری و با حفظ کامل تجربه داشبورد و `enableEdgeToEdge()`.
 - استخراج و متمرکزسازی مالکیت حاشیه‌های امن در `WooShellFrame` (`MainActivity.kt`): مصرف صریح `WindowInsets.safeDrawing` پس از اعمال `padding(innerPadding)` پیش از محتوای `NavHost` تا هیچ `Scaffold` تودرتو، `TopAppBar` یا مادیفایرهای `navigationBarsPadding()` / `statusBarsPadding()` / `imePadding()` حاشیه‌های نوار وضعیت، بریدگی نمایشگر (cutout)، نوار ناوبری یا کیبورد را دوبار اعمال نکنند.

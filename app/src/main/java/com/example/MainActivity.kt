@@ -335,10 +335,11 @@ private fun NavController.navigateTabSafe(route: String) {
 }
 
 @Composable
-private fun WooMainShell(
+internal fun WooMainShell(
     viewModel: WooAppViewModel,
     snackbarHostState: SnackbarHostState,
     isRtl: Boolean,
+    safeDrawingInsets: WindowInsets = WindowInsets.safeDrawing,
 ) {
     val strings = LocalAppStrings.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -447,10 +448,15 @@ private fun WooMainShell(
         val fontScale = LocalDensity.current.fontScale
         val showAllBottomLabels = shouldShowAllBottomBarLabels(maxWidth, tabs.size, fontScale)
 
-        Row(modifier = Modifier.fillMaxSize()) {
-            if (useRail && showChrome) {
+        WooShellFrame(
+            useRail = useRail,
+            showChrome = showChrome,
+            safeDrawingInsets = safeDrawingInsets,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            rail = { railInsets ->
                 NavigationRail(
                     containerColor = MaterialTheme.colorScheme.surface,
+                    windowInsets = railInsets,
                     header = {
                         Column(
                             modifier = Modifier.padding(top = 10.dp, bottom = 14.dp),
@@ -463,9 +469,7 @@ private fun WooMainShell(
                             )
                         }
                     },
-                    modifier = Modifier.windowInsetsPadding(
-                        WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start),
-                    ),
+                    modifier = Modifier.testTag("woo_shell_rail"),
                 ) {
                     Spacer(Modifier.height(6.dp))
                     tabs.forEach { tab ->
@@ -511,65 +515,56 @@ private fun WooMainShell(
                         )
                     }
                 }
-                VerticalDivider(
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-                )
-            }
-
-            Scaffold(
-                modifier = Modifier.weight(1f),
-                snackbarHost = { SnackbarHost(snackbarHostState) },
-                contentWindowInsets = WindowInsets.safeDrawing,
-                bottomBar = {
-                    if (!useRail && showChrome) {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 0.dp,
-                        ) {
-                            tabs.forEach { tab ->
-                                val selected = currentRoute == tab.route
-                                val iconScale by animateFloatAsState(
-                                    targetValue = if (selected) 1.08f else 0.96f,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessLow,
-                                    ),
-                                    label = "bar_icon_scale_${tab.route}",
+            },
+            bottomBar = { bottomBarInsets ->
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 0.dp,
+                    windowInsets = bottomBarInsets,
+                    modifier = Modifier.testTag("woo_shell_bottom_bar"),
+                ) {
+                    tabs.forEach { tab ->
+                        val selected = currentRoute == tab.route
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (selected) 1.08f else 0.96f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessLow,
+                            ),
+                            label = "bar_icon_scale_${tab.route}",
+                        )
+                        NavigationBarItem(
+                            selected = selected,
+                            alwaysShowLabel = showAllBottomLabels,
+                            onClick = {
+                                if (!selected) {
+                                    navController.navigateTabSafe(tab.route)
+                                }
+                            },
+                            icon = {
+                                Icon(
+                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = tab.label,
+                                    modifier = Modifier.scale(iconScale),
                                 )
-                                NavigationBarItem(
-                                    selected = selected,
-                                    alwaysShowLabel = showAllBottomLabels,
-                                    onClick = {
-                                        if (!selected) {
-                                            navController.navigateTabSafe(tab.route)
-                                        }
-                                    },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = tab.label,
-                                            modifier = Modifier.scale(iconScale),
-                                        )
-                                    },
-                                    label = {
-                                        SingleLineLabel(
-                                            text = tab.label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                        )
-                                    },
-                                    modifier = Modifier.testTag(tab.testTag),
+                            },
+                            label = {
+                                SingleLineLabel(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelSmall,
                                 )
-                            }
-                        }
+                            },
+                            modifier = Modifier.testTag(tab.testTag),
+                        )
                     }
-                },
-            ) { innerPadding ->
-                val dir = if (isRtl) -1 else 1
-                NavHost(
-                    navController = navController,
-                    startDestination = WooRoutes.DASHBOARD,
-                    modifier = Modifier.fillMaxSize().padding(innerPadding),
+                }
+            },
+        ) { contentModifier ->
+            val dir = if (isRtl) -1 else 1
+            NavHost(
+                navController = navController,
+                startDestination = WooRoutes.DASHBOARD,
+                modifier = contentModifier,
                     enterTransition = {
                         val isTabSwitch = initialState.destination.route in topLevelRoutes &&
                             targetState.destination.route in topLevelRoutes
@@ -757,7 +752,7 @@ private fun WooMainShell(
                 }
             }
         }
-    }
+}
 
 /**
  * Single authoritative WindowInsets owner for the authenticated app shell.
@@ -768,10 +763,11 @@ private fun WooMainShell(
  *   `safeDrawing` on `Vertical + End` so start display cutouts are never duplicated.
  * - When using the bottom NavigationBar (`!useRail && showChrome`), the bar owns
  *   `safeDrawing` on `Horizontal + Bottom` (including landscape cutouts).
- * - Destination content receives `padding(innerPadding)` followed by
- *   `consumeWindowInsets(safeDrawingInsets)` so nested Scaffolds, TopAppBars,
- *   dual-mode StoreConnect, and bottom/IME modifiers never re-apply already-handled
- *   status bars, navigation bars, display cutouts, or keyboard insets.
+ * - Destination content applies `padding(innerPadding)` and consumes exactly
+ *   `innerPadding` (what Scaffold actually applied) plus `safeDrawing.only(Start)`
+ *   when the NavigationRail owns the start edge, so nested Scaffolds, TopAppBars,
+ *   dual-mode StoreConnect, and bottom/IME modifiers never re-apply handled insets
+ *   without blindly masking any unapplied inset edge.
  */
 @Composable
 internal fun WooShellFrame(
@@ -797,6 +793,11 @@ internal fun WooShellFrame(
         } else {
             safeDrawingInsets
         }
+        val railOwnedInsets = if (useRail && showChrome) {
+            safeDrawingInsets.only(WindowInsetsSides.Start)
+        } else {
+            WindowInsets(0, 0, 0, 0)
+        }
 
         Scaffold(
             modifier = Modifier
@@ -814,7 +815,8 @@ internal fun WooShellFrame(
                 Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .consumeWindowInsets(safeDrawingInsets)
+                    .consumeWindowInsets(innerPadding)
+                    .consumeWindowInsets(railOwnedInsets)
                     .testTag("woo_shell_content"),
             )
         }

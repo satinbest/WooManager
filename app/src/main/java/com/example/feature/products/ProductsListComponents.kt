@@ -200,6 +200,7 @@ internal fun ProductsListContent(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
             if (isOnline && canWrite) {
                 ExtendedFloatingActionButton(
