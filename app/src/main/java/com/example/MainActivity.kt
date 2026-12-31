@@ -346,9 +346,10 @@ private fun WooMainShell(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
 
-    if (updateState.showUpdateDialog && updateState.availableRelease != null) {
+    val availableRelease = updateState.availableRelease
+    if (updateState.showUpdateDialog && availableRelease != null) {
         AppUpdateDialog(
-            release = updateState.availableRelease!!,
+            release = availableRelease,
             isFa = settings.language.isRtl,
             calendarType = settings.calendarType,
             language = settings.language,

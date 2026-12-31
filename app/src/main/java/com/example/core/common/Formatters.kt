@@ -80,11 +80,17 @@ object CurrencyFormatter {
 
     fun parseAmount(raw: String?): BigDecimal {
         if (raw.isNullOrBlank()) return BigDecimal.ZERO
-        val cleaned = raw
-            .replace(",", "")
-            .replace("۰", "0").replace("۱", "1").replace("۲", "2").replace("۳", "3").replace("۴", "4")
-            .replace("۵", "5").replace("۶", "6").replace("۷", "7").replace("۸", "8").replace("۹", "9")
-            .trim()
+        val cleaned = buildString(raw.length) {
+            for (ch in raw) {
+                when (ch) {
+                    ',' , '٬' -> Unit
+                    '٫' -> append('.')
+                    in '۰'..'۹' -> append('0' + (ch - '۰'))
+                    in '٠'..'٩' -> append('0' + (ch - '٠'))
+                    else -> append(ch)
+                }
+            }
+        }.trim()
         return cleaned.toBigDecimalOrNull() ?: BigDecimal.ZERO
     }
 }

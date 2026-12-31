@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.31 (2026-12-31)
+- انجام ممیزی یکپارچگی و پایدارسازی سراسری (بدون تغییر طراحی بصری) با تمرکز بر ایمنی چندفروشگاهی، مجوز نوشتن، صحت ورودی‌های عددی و پایداری در برابر مقادیر تهی.
+- مقاوم‌سازی چندفروشگاهی در `WooAppViewModel`: افزودن بررسی تطابق فروشگاه فعال (`isActiveStore`) در `loadOrderStatuses()`، هر دو شاخه موفق و خطای `loadDashboard()`، هر دو بخش دریافت `shippingClasses` و `systemInfo` در `loadShippingClassesAndSystemInfo()` (همراه با مدیریت در `inFlightJobs`) و همه عملیات تغییر یا حذف سفارش و محصول (`updateOrderStatus`، `bulkUpdateOrderStatus`، `updateOrderTrackingCode`، `deleteOrder`، `quickAdjustStock` و `deleteProduct`).
+- افزودن محافظ مجوز نوشتن پیش از ارسال (`requireWritePermission`) در عملیات حساس سفارش و محصول و بازگرداندن خطای `403` در کال‌بک عملیات دسته‌ای برای فروشگاه‌های فقط‌خواندنی.
+- تکمیل پاک‌سازی وضعیت در `deleteStore(storeId)` (لغو کار بررسی سلامت، حذف نشانگرهای `lastFetchedAt` و بازنشانی داده‌های موقت هنگام حذف فروشگاه فعال) و ابطال نشانگرهای `lastFetchedAt` فروشگاه فعال در `clearActiveStoreCache()`.
+- بهبود `CurrencyFormatter.parseAmount` برای نرمال‌سازی ارقام عربی (`٠` تا `٩`)، جداکننده هزارگان فارسی (`٬`) و ممیز فارسی (`٫`) علاوه بر ارقام فارسی و انگلیسی.
+- حذف عملگر پرخطر `!!` روی `updateState.availableRelease` در `MainActivity.kt` و جایگزینی با بررسی امن تهی.
+- افزودن تست‌های رگرسیون واحد در `StabilizationAuditTest.kt` و افزایش نسخه به `versionCode = 32` / `versionName = "1.0.31"`.
+
 ## 1.0.30 (2026-12-31)
 - بازطراحی کامل صفحه‌های «دسته‌بندی‌های محصول» (`CategoriesScreen`) و «دیدگاه‌های محصول» (`ReviewsScreen`) بر اساس زبان طراحی «WooManager — Refined Commerce» و انتقال به پکیج‌های اختصاصی `feature/categories/` (`CategoriesState.kt`، `CategoriesComponents.kt`، `CategoriesScreen.kt`) و `feature/reviews/` (`ReviewsState.kt`، `ReviewsComponents.kt`، `ReviewsScreen.kt`) با حفظ سازگاری کامل امضای توابع و مسیریابی قبلی از طریق فراخوان‌های سازگار در `MoreAndSettingsScreens.kt`.
 - افزودن ایمنی کامل برای عملیات مخرب: جایگزینی حذف فوری دسته‌بندی و دیدگاه با دیالوگ‌های صریح تأیید حذف (`CategoryDeleteDialog` و `ReviewDeleteDialog`) شامل نمایش نام دقیق دسته‌بندی و تعداد محصولات منتسب (بدون ادعای نادرست حذف محصولات مرتبط) و نمایش نام نویسنده، محصول مرتبط و پیش‌نمایش متن دیدگاه.

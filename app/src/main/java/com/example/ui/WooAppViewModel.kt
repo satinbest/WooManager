@@ -177,6 +177,20 @@ class WooAppViewModel(
         lastFetchedAt[key] = System.currentTimeMillis()
     }
 
+    private fun isActiveStore(storeId: String): Boolean = activeStore.value?.id == storeId
+
+    private fun requireWritePermission(store: StoreConnection): Boolean {
+        if (store.canWrite) return true
+        emitMessage(
+            if (settings.value.language == AppLanguage.FA) {
+                "دسترسی فروشگاه فقط‌خواندنی است؛ این تغییر مجاز نیست."
+            } else {
+                "Read-only store access; this change is not allowed."
+            }
+        )
+        return false
+    }
+
     private fun launchDedup(key: String, force: Boolean = false, block: suspend () -> Unit) {
         val existing = inFlightJobs[key]
         if (!force && existing != null && existing.isActive) return
@@ -584,6 +598,13 @@ class WooAppViewModel(
 
     fun deleteStore(storeId: String) {
         viewModelScope.launch {
+            val deletingActive = isActiveStore(storeId)
+            activeHealthJobs.remove(storeId)?.cancel()
+            _checkingHealthStores.update { it - storeId }
+            lastFetchedAt.keys.removeAll { it.startsWith("$storeId:") }
+            if (deletingActive) {
+                resetTransientStoreData()
+            }
             container.repository.clearStoreCache(storeId)
             container.healthStore.delete(storeId)
             _healthStates.update { it - storeId }
@@ -638,6 +659,7 @@ class WooAppViewModel(
         launchDedup(cacheKey, force = force) {
             when (val res = container.repository.getOrderStatuses(store, isFa)) {
                 is AppResult.Success -> {
+                    if (!isActiveStore(store.id)) return@launchDedup
                     markFetched(cacheKey)
                     val existingOrderSlugs = _ordersState.value.items.map { it.status } +
                         _dashboardState.value.metrics.statusCounts.keys
@@ -700,6 +722,7 @@ class WooAppViewModel(
                 )
             ) {
                 is AppResult.Success -> {
+                    if (!isActiveStore(store.id)) return@launchDedup
                     if (!res.data.fromCache) markFetched(cacheKey)
                     mergeStatusesFromSlugs(res.data.statusCounts.keys)
                     _dashboardState.update {
@@ -738,8 +761,11 @@ class WooAppViewModel(
                         }
                     }
                 }
-                is AppResult.Error -> _dashboardState.update {
-                    it.copy(isLoading = false, isRefreshing = false, error = res.error)
+                is AppResult.Error -> {
+                    if (!isActiveStore(store.id)) return@launchDedup
+                    _dashboardState.update {
+                        it.copy(isLoading = false, isRefreshing = false, error = res.error)
+                    }
                 }
             }
         }
@@ -817,9 +843,14 @@ class WooAppViewModel(
 
     fun updateOrderStatus(orderId: Long, newStatus: String, onDone: (Order?) -> Unit) {
         val store = activeStore.value ?: return
+        if (!requireWritePermission(store)) {
+            onDone(null)
+            return
+        }
         viewModelScope.launch {
             when (val res = container.repository.updateOrderStatus(store, orderId, newStatus)) {
                 is AppResult.Success -> {
+                    if (!isActiveStore(store.id)) return@launch
                     _ordersState.update { st ->
                         st.copy(items = st.items.map { if (it.id == orderId) res.data else it })
                     }
@@ -828,6 +859,7 @@ class WooAppViewModel(
                     onDone(res.data)
                 }
                 is AppResult.Error -> {
+                    if (!isActiveStore(store.id)) return@launch
                     emitMessage(res.error.message(settings.value.language))
                     onDone(null)
                 }
@@ -841,6 +873,17 @@ class WooAppViewModel(
         onDone: (AppResult<BatchOrderStatusResult>) -> Unit,
     ) {
         val store = activeStore.value ?: return
+        if (!requireWritePermission(store)) {
+            onDone(
+                AppResult.Error(
+                    AppError.Http(
+                        code = 403,
+                        serverMessage = "Read-only store access",
+                    )
+                )
+            )
+            return
+        }
         val normalizedStatus = OrderStatusHelper.normalizeSlug(newStatus)
         viewModelScope.launch {
             when (
@@ -852,6 +895,7 @@ class WooAppViewModel(
                 )
             ) {
                 is AppResult.Success -> {
+                    if (!isActiveStore(store.id)) return@launch
                     val result = res.data
                     if (result.succeededOrderIds.isNotEmpty()) {
                         val updatedById = result.updatedOrders.associateBy { it.id }
@@ -871,6 +915,7 @@ class WooAppViewModel(
                     onDone(res)
                 }
                 is AppResult.Error -> {
+                    if (!isActiveStore(store.id)) return@launch
                     emitMessage(res.error.message(settings.value.language))
                     onDone(res)
                 }
@@ -885,6 +930,10 @@ class WooAppViewModel(
         onDone: (Order?) -> Unit,
     ) {
         val store = activeStore.value ?: return
+        if (!requireWritePermission(store)) {
+            onDone(null)
+            return
+        }
         viewModelScope.launch {
             when (
                 val res = container.repository.updateOrderTrackingCode(
@@ -895,6 +944,7 @@ class WooAppViewModel(
                 )
             ) {
                 is AppResult.Success -> {
+                    if (!isActiveStore(store.id)) return@launch
                     _ordersState.update { st ->
                         st.copy(items = st.items.map { if (it.id == orderId) res.data else it })
                     }
@@ -905,6 +955,7 @@ class WooAppViewModel(
                     onDone(res.data)
                 }
                 is AppResult.Error -> {
+                    if (!isActiveStore(store.id)) return@launch
                     emitMessage(res.error.message(settings.value.language))
                     onDone(null)
                 }
@@ -920,14 +971,19 @@ class WooAppViewModel(
 
     fun deleteOrder(orderId: Long, onSuccess: () -> Unit) {
         val store = activeStore.value ?: return
+        if (!requireWritePermission(store)) return
         viewModelScope.launch {
             when (val res = container.repository.deleteOrder(store, orderId)) {
                 is AppResult.Success -> {
+                    if (!isActiveStore(store.id)) return@launch
                     _ordersState.update { st -> st.copy(items = st.items.filterNot { it.id == orderId }) }
                     emitMessage(if (settings.value.language == AppLanguage.FA) "سفارش حذف شد." else "Order deleted.")
                     onSuccess()
                 }
-                is AppResult.Error -> emitMessage(res.error.message(settings.value.language))
+                is AppResult.Error -> {
+                    if (!isActiveStore(store.id)) return@launch
+                    emitMessage(res.error.message(settings.value.language))
+                }
             }
         }
     }
@@ -1015,6 +1071,10 @@ class WooAppViewModel(
 
     fun quickAdjustStock(product: Product, newQuantity: Int, onDone: (Boolean) -> Unit = {}) {
         val store = activeStore.value ?: return
+        if (!requireWritePermission(store)) {
+            onDone(false)
+            return
+        }
         val safeQty = newQuantity.coerceAtLeast(0)
         val payload = mapOf(
             "manage_stock" to true,
@@ -1024,6 +1084,7 @@ class WooAppViewModel(
         viewModelScope.launch {
             when (val res = container.repository.saveProduct(store, product.id, payload)) {
                 is AppResult.Success -> {
+                    if (!isActiveStore(store.id)) return@launch
                     _productsState.update { st ->
                         st.copy(items = st.items.map { if (it.id == product.id) res.data else it })
                     }
@@ -1031,6 +1092,7 @@ class WooAppViewModel(
                     onDone(true)
                 }
                 is AppResult.Error -> {
+                    if (!isActiveStore(store.id)) return@launch
                     emitMessage(res.error.message(settings.value.language))
                     onDone(false)
                 }
@@ -1040,14 +1102,19 @@ class WooAppViewModel(
 
     fun deleteProduct(productId: Long, onSuccess: () -> Unit) {
         val store = activeStore.value ?: return
+        if (!requireWritePermission(store)) return
         viewModelScope.launch {
             when (val res = container.repository.deleteProduct(store, productId)) {
                 is AppResult.Success -> {
+                    if (!isActiveStore(store.id)) return@launch
                     _productsState.update { st -> st.copy(items = st.items.filterNot { it.id == productId }) }
                     emitMessage(if (settings.value.language == AppLanguage.FA) "محصول حذف شد." else "Product deleted.")
                     onSuccess()
                 }
-                is AppResult.Error -> emitMessage(res.error.message(settings.value.language))
+                is AppResult.Error -> {
+                    if (!isActiveStore(store.id)) return@launch
+                    emitMessage(res.error.message(settings.value.language))
+                }
             }
         }
     }
@@ -1233,13 +1300,19 @@ class WooAppViewModel(
 
     fun loadShippingClassesAndSystemInfo() {
         val store = activeStore.value ?: return
-        viewModelScope.launch {
+        launchDedup("${store.id}:system_meta", force = true) {
             when (val res = container.repository.getShippingClasses(store)) {
-                is AppResult.Success -> _shippingClasses.value = res.data
+                is AppResult.Success -> {
+                    if (!isActiveStore(store.id)) return@launchDedup
+                    _shippingClasses.value = res.data
+                }
                 is AppResult.Error -> Unit
             }
             when (val res = container.repository.getSystemInfo(store)) {
-                is AppResult.Success -> _systemInfo.value = res.data
+                is AppResult.Success -> {
+                    if (!isActiveStore(store.id)) return@launchDedup
+                    _systemInfo.value = res.data
+                }
                 is AppResult.Error -> Unit
             }
         }
@@ -1466,6 +1539,7 @@ class WooAppViewModel(
     fun clearActiveStoreCache() {
         val store = activeStore.value ?: return
         viewModelScope.launch {
+            lastFetchedAt.keys.removeAll { it.startsWith("${store.id}:") }
             container.repository.clearStoreCache(store.id)
             emitMessage(if (settings.value.language == AppLanguage.FA) "حافظه موقت این فروشگاه پاک شد." else "Store cache cleared.")
         }
