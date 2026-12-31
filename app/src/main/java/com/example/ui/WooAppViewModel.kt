@@ -116,6 +116,9 @@ class WooAppViewModel(
     private val _categories = MutableStateFlow<List<ProductCategory>>(emptyList())
     val categories: StateFlow<List<ProductCategory>> = _categories.asStateFlow()
 
+    private val _categoriesState = MutableStateFlow(ListUiState<ProductCategory>())
+    val categoriesState: StateFlow<ListUiState<ProductCategory>> = _categoriesState.asStateFlow()
+
     private val _reviewsState = MutableStateFlow(ListUiState<ProductReview>())
     val reviewsState: StateFlow<ListUiState<ProductReview>> = _reviewsState.asStateFlow()
 
@@ -452,6 +455,7 @@ class WooAppViewModel(
         _customersState.value = ListUiState()
         _couponsState.value = ListUiState()
         _categories.value = emptyList()
+        _categoriesState.value = ListUiState()
         _reviewsState.value = ListUiState()
         _shippingClasses.value = emptyList()
         _systemInfo.value = null
@@ -1147,12 +1151,39 @@ class WooAppViewModel(
         val cacheKey = "${store.id}:categories"
         if (!force && _categories.value.isNotEmpty() && isFresh(cacheKey, META_TTL_MS)) return
         launchDedup(cacheKey, force = force) {
+            _categoriesState.update {
+                it.copy(
+                    isLoading = it.items.isEmpty(),
+                    isRefreshing = force && it.items.isNotEmpty(),
+                    error = null,
+                )
+            }
             when (val res = container.repository.getCategories(store)) {
                 is AppResult.Success -> {
+                    if (activeStore.value?.id != store.id) return@launchDedup
                     markFetched(cacheKey)
                     _categories.value = res.data
+                    _categoriesState.update {
+                        it.copy(
+                            items = res.data,
+                            totalItems = res.data.size,
+                            isLoading = false,
+                            isRefreshing = false,
+                            error = null,
+                            lastUpdatedAt = System.currentTimeMillis(),
+                        )
+                    }
                 }
-                is AppResult.Error -> Unit
+                is AppResult.Error -> {
+                    if (activeStore.value?.id != store.id) return@launchDedup
+                    _categoriesState.update {
+                        it.copy(
+                            isLoading = false,
+                            isRefreshing = false,
+                            error = res.error,
+                        )
+                    }
+                }
             }
         }
     }
@@ -1162,18 +1193,39 @@ class WooAppViewModel(
         val filter = status ?: "any"
         val cacheKey = "${store.id}:reviews:$filter"
         launchDedup(cacheKey, force = force) {
-            _reviewsState.update { it.copy(isLoading = it.items.isEmpty() || force, error = null, statusFilter = filter) }
+            _reviewsState.update {
+                val filterChanged = it.statusFilter != filter
+                it.copy(
+                    isLoading = it.items.isEmpty() || filterChanged,
+                    isRefreshing = force && !filterChanged && it.items.isNotEmpty(),
+                    error = null,
+                    statusFilter = filter,
+                )
+            }
             when (val res = container.repository.getReviews(store, status = filter.takeIf { it != "any" })) {
                 is AppResult.Success -> {
                     if (activeStore.value?.id != store.id) return@launchDedup
                     markFetched(cacheKey)
                     _reviewsState.update {
-                        it.copy(items = res.data, isLoading = false, error = null, lastUpdatedAt = System.currentTimeMillis())
+                        it.copy(
+                            items = res.data,
+                            totalItems = res.data.size,
+                            isLoading = false,
+                            isRefreshing = false,
+                            error = null,
+                            lastUpdatedAt = System.currentTimeMillis(),
+                        )
                     }
                 }
                 is AppResult.Error -> {
                     if (activeStore.value?.id != store.id) return@launchDedup
-                    _reviewsState.update { it.copy(isLoading = false, error = res.error) }
+                    _reviewsState.update {
+                        it.copy(
+                            isLoading = false,
+                            isRefreshing = false,
+                            error = res.error,
+                        )
+                    }
                 }
             }
         }
