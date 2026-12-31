@@ -57,11 +57,14 @@ fun DashboardScreen(
     val state by viewModel.dashboardState.collectAsStateWithLifecycle()
     val orderStatuses by viewModel.orderStatuses.collectAsStateWithLifecycle()
     val unreadNotifications by viewModel.unreadNotificationCount.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
 
     val statusLabels = remember(orderStatuses) {
         orderStatuses.associate { OrderStatusHelper.normalizeSlug(it.slug) to it.label }
     }
+    val activeUpdateTag = updateState.availableRelease?.tagName
+        ?.takeIf { it != settings.dismissedUpdateTag }
 
     DashboardContent(
         settings = settings,
@@ -70,6 +73,9 @@ fun DashboardScreen(
         statusLabels = statusLabels,
         unreadNotifications = unreadNotifications,
         isOnline = isOnline,
+        updateAvailableTag = activeUpdateTag,
+        updateBellTriggerTag = updateState.bellAnimationTriggerTag,
+        onUpdateBellAnimated = { tag -> viewModel.markUpdateBellAnimated(tag) },
         onRefresh = { viewModel.loadDashboard(refresh = true) },
         onSelectRange = { viewModel.setDashboardRange(it) },
         onOpenOrder = onOpenOrder,
@@ -98,6 +104,9 @@ internal fun DashboardContent(
     onNavigateStores: () -> Unit,
     onNavigateReports: () -> Unit,
     onOpenNotifications: () -> Unit = {},
+    updateAvailableTag: String? = null,
+    updateBellTriggerTag: String? = null,
+    onUpdateBellAnimated: (String) -> Unit = {},
 ) {
     val strings = LocalAppStrings.current
     val isFa = settings.language == AppLanguage.FA
@@ -197,6 +206,9 @@ internal fun DashboardContent(
                         onOpenNotifications = onOpenNotifications,
                         onNavigateStores = onNavigateStores,
                         onRefresh = onRefresh,
+                        updateAvailableTag = updateAvailableTag,
+                        updateBellTriggerTag = updateBellTriggerTag,
+                        onUpdateBellAnimated = onUpdateBellAnimated,
                     )
                 }
 

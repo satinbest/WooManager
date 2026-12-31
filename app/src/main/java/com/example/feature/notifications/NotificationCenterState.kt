@@ -24,6 +24,7 @@ object NotificationCenterMath {
         NotificationCategory.INVENTORY,
         NotificationCategory.REVIEWS,
         NotificationCategory.CONNECTION,
+        NotificationCategory.SYSTEM,
     )
 
     fun filterRecords(
@@ -35,7 +36,12 @@ object NotificationCenterMath {
             NotificationReadFilter.UNREAD -> !rec.isRead
             NotificationReadFilter.READ -> rec.isRead
         }
-        val matchesStore = filter.storeId.isNullOrBlank() || rec.storeId == filter.storeId
+        val isAppLevel = rec.storeId == NotificationRouter.APP_SCOPE_STORE_ID
+        val matchesStore = when {
+            filter.storeId.isNullOrBlank() -> true
+            filter.category == NotificationCategory.SYSTEM && isAppLevel -> true
+            else -> rec.storeId == filter.storeId
+        }
         val matchesCategory = filter.category == null || rec.category == filter.category
         matchesRead && matchesStore && matchesCategory
     }
@@ -113,7 +119,10 @@ object NotificationCenterMath {
 
     fun distinctStoreLabels(records: List<NotificationRecord>): List<String> =
         records
-            .map { it.storeName.ifBlank { it.storeId } }
+            .map { rec ->
+                if (rec.storeId == NotificationRouter.APP_SCOPE_STORE_ID) "WooManager"
+                else rec.storeName.ifBlank { rec.storeId }
+            }
             .distinct()
 
     fun buildStoreOptions(
@@ -123,7 +132,7 @@ object NotificationCenterMath {
         val map = linkedMapOf<String, String>()
         stores.forEach { map[it.id] = it.name }
         allRecords.forEach { rec ->
-            if (rec.storeId !in map) {
+            if (rec.storeId != NotificationRouter.APP_SCOPE_STORE_ID && rec.storeId !in map) {
                 map[rec.storeId] = rec.storeName.ifBlank { rec.storeId }
             }
         }
@@ -136,6 +145,7 @@ object NotificationCenterMath {
         allRecords: List<NotificationRecord>,
     ): String? {
         val sid = storeId?.takeIf { it.isNotBlank() } ?: return null
+        if (sid == NotificationRouter.APP_SCOPE_STORE_ID) return null
         return stores.firstOrNull { it.id == sid }?.name
             ?: allRecords.firstOrNull { it.storeId == sid }?.storeName?.takeIf { it.isNotBlank() }
             ?: sid

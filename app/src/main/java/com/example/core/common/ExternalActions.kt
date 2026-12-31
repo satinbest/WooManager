@@ -45,6 +45,112 @@ object ExternalActions {
         return launchSafely(context, intent)
     }
 
+    enum class DownloadStatus {
+        NONE,
+        PENDING,
+        RUNNING,
+        PAUSED,
+        SUCCESSFUL,
+        FAILED,
+    }
+
+    data class DownloadProgressSnapshot(
+        val downloadId: Long = -1L,
+        val status: DownloadStatus = DownloadStatus.NONE,
+        val bytesDownloaded: Long = 0L,
+        val totalBytes: Long = -1L,
+        val reason: Int = 0,
+    ) {
+        val progressFraction: Float?
+            get() = if (totalBytes > 0L && bytesDownloaded >= 0L) {
+                (bytesDownloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+            } else null
+
+        val isActive: Boolean
+            get() = status == DownloadStatus.PENDING ||
+                status == DownloadStatus.RUNNING ||
+                status == DownloadStatus.PAUSED
+    }
+
+    /**
+     * Downloads an APK strictly from the official WooManager GitHub Releases URL over HTTPS
+     * using Android's system DownloadManager with the real APK MIME type.
+     *
+     * Uses ZERO prohibited package-install permissions (`REQUEST_INSTALL_PACKAGES` is NOT declared).
+     * Returns the enqueued DownloadManager ID (> 0), or -1L if rejected or enqueue failed.
+     */
+    fun downloadOfficialApkViaSystemManager(
+        context: Context,
+        url: String,
+        fileName: String,
+        versionName: String,
+        title: String,
+        description: String,
+    ): Long {
+        val cleanedUrl = url.trim()
+        if (!com.example.core.network.GitHubUpdateChecker.isOfficialAssetUrl(cleanedUrl)) {
+            return -1L
+        }
+        val safeApkName = com.example.core.network.GitHubUpdateChecker.sanitizeApkFileName(
+            rawName = fileName,
+            versionName = versionName,
+        )
+        return runCatching {
+            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+            val request = android.app.DownloadManager.Request(Uri.parse(cleanedUrl))
+                .setTitle(title.ifBlank { safeApkName })
+                .setDescription(description)
+                .setMimeType("application/vnd.android.package-archive")
+                .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setAllowedOverMetered(true)
+                .setAllowedOverRoaming(true)
+
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                request.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, safeApkName)
+            } else {
+                request.setDestinationInExternalFilesDir(context, android.os.Environment.DIRECTORY_DOWNLOADS, safeApkName)
+            }
+
+            dm.enqueue(request)
+        }.getOrDefault(-1L)
+    }
+
+    fun queryDownloadStatus(context: Context, downloadId: Long): DownloadProgressSnapshot {
+        if (downloadId <= 0L) return DownloadProgressSnapshot()
+        return runCatching {
+            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+            val query = android.app.DownloadManager.Query().setFilterById(downloadId)
+            dm.query(query)?.use { cursor ->
+                if (!cursor.moveToFirst()) return DownloadProgressSnapshot(downloadId = downloadId)
+                val statusCol = cursor.getColumnIndex(android.app.DownloadManager.COLUMN_STATUS)
+                val downloadedCol = cursor.getColumnIndex(android.app.DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                val totalCol = cursor.getColumnIndex(android.app.DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                val reasonCol = cursor.getColumnIndex(android.app.DownloadManager.COLUMN_REASON)
+                val rawStatus = if (statusCol >= 0) cursor.getInt(statusCol) else -1
+                val mappedStatus = when (rawStatus) {
+                    android.app.DownloadManager.STATUS_PENDING -> DownloadStatus.PENDING
+                    android.app.DownloadManager.STATUS_RUNNING -> DownloadStatus.RUNNING
+                    android.app.DownloadManager.STATUS_PAUSED -> DownloadStatus.PAUSED
+                    android.app.DownloadManager.STATUS_SUCCESSFUL -> DownloadStatus.SUCCESSFUL
+                    android.app.DownloadManager.STATUS_FAILED -> DownloadStatus.FAILED
+                    else -> DownloadStatus.NONE
+                }
+                DownloadProgressSnapshot(
+                    downloadId = downloadId,
+                    status = mappedStatus,
+                    bytesDownloaded = if (downloadedCol >= 0) cursor.getLong(downloadedCol).coerceAtLeast(0L) else 0L,
+                    totalBytes = if (totalCol >= 0) cursor.getLong(totalCol) else -1L,
+                    reason = if (reasonCol >= 0) cursor.getInt(reasonCol) else 0,
+                )
+            } ?: DownloadProgressSnapshot(downloadId = downloadId)
+        }.getOrDefault(DownloadProgressSnapshot(downloadId = downloadId))
+    }
+
+    fun openDownloadsApp(context: Context): Boolean {
+        val intent = Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)
+        return launchSafely(context, intent)
+    }
+
     /**
      * Downloads a verified HTTPS .apk asset using Android's system DownloadManager with the
      * explicit APK MIME type and .apk filename so the OS never renames it to .bin.
@@ -60,12 +166,10 @@ object ExternalActions {
         val cleanedUrl = url.trim()
         if (!cleanedUrl.startsWith("https://", ignoreCase = true)) return false
 
-        val safeBase = fileName.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_")
-        val safeApkName = when {
-            safeBase.isBlank() -> "WooManager-update.apk"
-            safeBase.lowercase().endsWith(".apk") -> safeBase
-            else -> safeBase.substringBeforeLast('.') + ".apk"
-        }
+        val safeApkName = com.example.core.network.GitHubUpdateChecker.sanitizeApkFileName(
+            rawName = fileName,
+            versionName = "update",
+        )
 
         return runCatching {
             val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager

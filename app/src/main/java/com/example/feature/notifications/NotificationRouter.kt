@@ -18,7 +18,8 @@ enum class NotificationType(val wireValue: String) {
     LOW_STOCK("low_stock"),
     OUT_OF_STOCK("out_of_stock"),
     PRODUCT_REVIEW("product_review"),
-    STORE_CONNECTION_ERROR("store_connection_error");
+    STORE_CONNECTION_ERROR("store_connection_error"),
+    APP_UPDATE_AVAILABLE("app_update_available");
 
     companion object {
         fun fromWireValue(raw: String?): NotificationType? {
@@ -64,12 +65,20 @@ sealed class NotificationTarget {
         override val eventId: String,
     ) : NotificationTarget()
 
+    data class AppUpdate(
+        override val type: NotificationType = NotificationType.APP_UPDATE_AVAILABLE,
+        override val storeId: String = NotificationRouter.APP_SCOPE_STORE_ID,
+        val versionTag: String,
+        override val eventId: String,
+    ) : NotificationTarget()
+
     val primaryEntityId: Long
         get() = when (this) {
             is OrderDetail -> orderId
             is ProductDetail -> productId
             is ProductReview -> reviewId
             is StoreHealth -> 0L
+            is AppUpdate -> 0L
         }
 }
 
@@ -88,6 +97,8 @@ sealed class NotificationTarget {
  */
 object NotificationRouter {
     const val ACTION_OPEN_TARGET = "com.example.woomanager.ACTION_OPEN_NOTIFICATION_TARGET"
+    /** Explicit internal scope identifier for application-level events (never a WooCommerce store). */
+    const val APP_SCOPE_STORE_ID = "__woomanager_app__"
 
     const val EXTRA_SOURCE = "wm_notif_source"
     const val EXTRA_TARGET_TYPE = "wm_notif_type"
@@ -95,6 +106,7 @@ object NotificationRouter {
     const val EXTRA_ENTITY_ID = "wm_notif_entity_id"
     const val EXTRA_SECONDARY_ID = "wm_notif_secondary_id"
     const val EXTRA_EVENT_ID = "wm_notif_event_id"
+    const val EXTRA_VERSION_TAG = "wm_notif_version_tag"
 
     private const val SOURCE_VALUE = "woomanager_local_notification"
     private const val URI_SCHEME = "woomanager"
@@ -134,6 +146,9 @@ object NotificationRouter {
         if (target is NotificationTarget.ProductReview && target.productId > 0L) {
             builder.appendQueryParameter("product", target.productId.toString())
         }
+        if (target is NotificationTarget.AppUpdate && target.versionTag.isNotBlank()) {
+            builder.appendQueryParameter("version", target.versionTag)
+        }
         return builder.build()
     }
 
@@ -148,6 +163,9 @@ object NotificationRouter {
             putExtra(EXTRA_ENTITY_ID, target.primaryEntityId)
             if (target is NotificationTarget.ProductReview) {
                 putExtra(EXTRA_SECONDARY_ID, target.productId)
+            }
+            if (target is NotificationTarget.AppUpdate) {
+                putExtra(EXTRA_VERSION_TAG, target.versionTag)
             }
             putExtra(EXTRA_EVENT_ID, target.eventId)
         }
@@ -219,11 +237,27 @@ object NotificationRouter {
                 )
             }
             NotificationType.STORE_CONNECTION_ERROR -> {
-                NotificationTarget.StoreHealth(
+                if (storeId == APP_SCOPE_STORE_ID) null
+                else NotificationTarget.StoreHealth(
                     type = type,
                     storeId = storeId,
                     eventId = eventId,
                 )
+            }
+            NotificationType.APP_UPDATE_AVAILABLE -> {
+                val versionTag = intent.getStringExtra(EXTRA_VERSION_TAG)?.trim().orEmpty().take(64)
+                if (storeId != APP_SCOPE_STORE_ID || versionTag.isBlank() ||
+                    !com.example.core.network.GitHubUpdateChecker.isSafeTag(versionTag)
+                ) {
+                    null
+                } else {
+                    NotificationTarget.AppUpdate(
+                        type = type,
+                        storeId = APP_SCOPE_STORE_ID,
+                        versionTag = versionTag,
+                        eventId = eventId,
+                    )
+                }
             }
         }
     }
@@ -243,6 +277,7 @@ object NotificationRouter {
             intent.removeExtra(EXTRA_ENTITY_ID)
             intent.removeExtra(EXTRA_SECONDARY_ID)
             intent.removeExtra(EXTRA_EVENT_ID)
+            intent.removeExtra(EXTRA_VERSION_TAG)
         }
     }
 
@@ -255,6 +290,7 @@ object NotificationRouter {
             NotificationType.OUT_OF_STOCK -> if (isFa) "مشاهده محصول" else "View Product"
             NotificationType.PRODUCT_REVIEW -> if (isFa) "مشاهده دیدگاه" else "View Review"
             NotificationType.STORE_CONNECTION_ERROR -> if (isFa) "بررسی اتصال" else "View Health"
+            NotificationType.APP_UPDATE_AVAILABLE -> if (isFa) "مشاهده بروزرسانی" else "View Update"
         }
     }
 

@@ -249,7 +249,8 @@ internal fun NotificationCenterContent(
                                         key = { it.id },
                                     ) { record ->
                                         val isSelected = record.id in effectiveSelectedIds
-                                        val isStoreRemoved = record.storeId !in knownStoreIds
+                                        val isStoreRemoved = record.storeId != NotificationRouter.APP_SCOPE_STORE_ID &&
+                                            record.storeId !in knownStoreIds
                                         SwipeableNotificationRow(
                                             record = record,
                                             language = language,

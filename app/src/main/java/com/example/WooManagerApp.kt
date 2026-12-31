@@ -13,13 +13,13 @@ import com.example.data.local.WooDatabase
 import com.example.data.repository.WooRepository
 import com.example.feature.notifications.StoreNotificationHelper
 
-class AppContainer(application: Application) {
-    val preferences = AppPreferences(application)
-    val credentialStore = StoreCredentialStore(application)
-    val networkMonitor = NetworkMonitor(application)
-    val healthStore = com.example.core.network.StoreHealthStore(application)
+class AppContainer(val appContext: Application) {
+    val preferences = AppPreferences(appContext)
+    val credentialStore = StoreCredentialStore(appContext)
+    val networkMonitor = NetworkMonitor(appContext)
+    val healthStore = com.example.core.network.StoreHealthStore(appContext)
     val database: WooDatabase = Room.databaseBuilder(
-        application,
+        appContext,
         WooDatabase::class.java,
         "woomanager_cache.db",
     )
@@ -27,7 +27,7 @@ class AppContainer(application: Application) {
         .build()
 
     val notificationRepository = com.example.feature.notifications.NotificationRepository(
-        appContext = application,
+        appContext = appContext,
         notificationDao = database.notificationDao(),
         cacheDao = database.cacheDao(),
     )
@@ -48,6 +48,7 @@ class WooManagerApp : Application(), ImageLoaderFactory {
         super.onCreate()
         container = AppContainer(this)
         StoreNotificationHelper.createChannel(this)
+        com.example.feature.updates.AppUpdateScheduler.createChannel(this)
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)

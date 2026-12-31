@@ -57,6 +57,7 @@ enum class NotificationCategory(val wireValue: String) {
             NotificationType.OUT_OF_STOCK -> INVENTORY
             NotificationType.PRODUCT_REVIEW -> REVIEWS
             NotificationType.STORE_CONNECTION_ERROR -> CONNECTION
+            NotificationType.APP_UPDATE_AVAILABLE -> SYSTEM
         }
 
         fun fromWireValue(raw: String?): NotificationCategory? =
@@ -91,6 +92,8 @@ data class NotificationPayload(
     val reviewerName: String = "",
     val errorCategory: String = "",
     val httpCode: Int? = null,
+    val releaseTag: String = "",
+    val versionName: String = "",
     val fallbackTitle: String = "",
     val fallbackBody: String = "",
 )
@@ -130,7 +133,18 @@ data class NotificationRecord(
                 else NotificationTarget.ProductReview(type, storeId, targetResourceId, secondaryResourceId, eventKey)
             }
             NotificationType.STORE_CONNECTION_ERROR -> {
-                NotificationTarget.StoreHealth(type, storeId, eventKey)
+                if (storeId == NotificationRouter.APP_SCOPE_STORE_ID) null
+                else NotificationTarget.StoreHealth(type, storeId, eventKey)
+            }
+            NotificationType.APP_UPDATE_AVAILABLE -> {
+                val tag = payload.releaseTag.ifBlank { resourceLabel }.trim()
+                if (tag.isBlank()) null
+                else NotificationTarget.AppUpdate(
+                    type = type,
+                    storeId = NotificationRouter.APP_SCOPE_STORE_ID,
+                    versionTag = tag,
+                    eventId = eventKey,
+                )
             }
         }
     }
@@ -145,6 +159,8 @@ object NotificationFormatter {
                 customerLabel = DiagnosticSanitizer.sanitize(payload.customerLabel).take(60),
                 productName = DiagnosticSanitizer.sanitize(payload.productName).take(100),
                 reviewerName = DiagnosticSanitizer.sanitize(payload.reviewerName).take(60),
+                releaseTag = payload.releaseTag.trim().take(64),
+                versionName = payload.versionName.trim().take(64),
                 fallbackTitle = DiagnosticSanitizer.sanitize(payload.fallbackTitle).take(120),
                 fallbackBody = DiagnosticSanitizer.sanitize(payload.fallbackBody).take(220),
             )
@@ -178,6 +194,8 @@ object NotificationFormatter {
                 if (isFa) "دیدگاه جدید محصول" else "New product review"
             NotificationType.STORE_CONNECTION_ERROR ->
                 if (isFa) "خطای اتصال فروشگاه" else "Store connection issue"
+            NotificationType.APP_UPDATE_AVAILABLE ->
+                if (isFa) "نسخه جدید WooManager منتشر شد!" else "A new WooManager update is available!"
         }.ifBlank { payload.fallbackTitle }
     }
 
@@ -235,6 +253,18 @@ object NotificationFormatter {
                 val label = cat?.label(language) ?: payload.fallbackBody
                 val codePart = payload.httpCode?.let { " (HTTP $it)" }.orEmpty()
                 "$label$codePart".trim()
+            }
+            NotificationType.APP_UPDATE_AVAILABLE -> {
+                val tag = payload.releaseTag.ifBlank { resourceLabel }.trim()
+                val displayTag = if (tag.isNotBlank()) tag else payload.versionName
+                if (displayTag.isNotBlank()) {
+                    if (isFa) "نسخه $displayTag آماده بررسی و دانلود است."
+                    else "Version $displayTag is ready to review and download."
+                } else {
+                    payload.fallbackBody.ifBlank {
+                        if (isFa) "نسخه جدید برنامه آماده است." else "A new version is ready."
+                    }
+                }
             }
         }
     }
@@ -391,6 +421,37 @@ class NotificationRepository(
         val insertedId = notificationDao.insertIgnore(entity)
         cacheDao.markNotified(NotifiedEventEntity(storeId, target.eventId, timestamp))
         return if (insertedId > 0L) insertedId else null
+    }
+
+    /**
+     * Records an application-level update notification strictly once per release tag.
+     * Uses [NotificationRouter.APP_SCOPE_STORE_ID] so it is never tied to a WooCommerce store.
+     */
+    suspend fun recordAppUpdateIfNew(
+        tagName: String,
+        versionName: String,
+        timestamp: Long = System.currentTimeMillis(),
+    ): Long? {
+        val cleanTag = tagName.trim()
+        if (!com.example.core.network.GitHubUpdateChecker.isSafeTag(cleanTag)) return null
+        val eventKey = com.example.core.network.GitHubUpdateChecker.buildNotificationEventKey(cleanTag)
+        val target = NotificationTarget.AppUpdate(
+            versionTag = cleanTag,
+            eventId = eventKey,
+        )
+        val systemId = NotificationRouter.notificationIdFor(NotificationRouter.APP_SCOPE_STORE_ID, eventKey)
+        return recordEventIfNew(
+            storeId = NotificationRouter.APP_SCOPE_STORE_ID,
+            storeName = "WooManager",
+            target = target,
+            resourceLabel = cleanTag,
+            payload = NotificationPayload(
+                releaseTag = cleanTag,
+                versionName = versionName.trim(),
+            ),
+            systemNotificationId = systemId,
+            timestamp = timestamp,
+        )
     }
 
     suspend fun markRead(id: Long, readAt: Long = System.currentTimeMillis()) {

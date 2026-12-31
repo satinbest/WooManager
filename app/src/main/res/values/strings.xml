@@ -9,4 +9,7 @@
     <string name="notif_action_view_product">مشاهده محصول</string>
     <string name="notif_action_view_review">مشاهده دیدگاه</string>
     <string name="notif_action_view_health">بررسی اتصال</string>
+    <string name="notif_action_view_update">مشاهده بروزرسانی</string>
+    <string name="update_notification_channel_name">بروزرسانی برنامه</string>
+    <string name="update_notification_channel_desc">اطلاع‌رسانی انتشار نسخه‌های جدید رسمی WooManager از گیت‌هاب</string>
 </resources>

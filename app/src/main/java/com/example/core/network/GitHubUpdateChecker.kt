@@ -3,12 +3,14 @@ package com.example.core.network
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
+import java.net.URI
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -27,18 +29,18 @@ data class GitHubReleaseInfo(
         get() = !apkDownloadUrl.isNullOrBlank() &&
             apkDownloadUrl.startsWith("https://", ignoreCase = true)
 
-    /** Guaranteed sanitized filename ending in .apk so Android never saves it as .bin. */
+    val hasOfficialApkAsset: Boolean
+        get() = !apkDownloadUrl.isNullOrBlank() &&
+            GitHubUpdateChecker.isOfficialAssetUrl(apkDownloadUrl) &&
+            GitHubUpdateChecker.isValidApkFileName(apkFileName)
+
+    val isFromOfficialRepository: Boolean
+        get() = GitHubUpdateChecker.isOfficialReleaseUrl(htmlUrl) &&
+            (apkDownloadUrl.isNullOrBlank() || GitHubUpdateChecker.isOfficialAssetUrl(apkDownloadUrl))
+
+    /** Guaranteed sanitized, bounded filename ending in .apk so Android never saves it as .bin. */
     val safeApkFileName: String
-        get() {
-            val raw = apkFileName?.trim().orEmpty()
-                .replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            val base = when {
-                raw.isBlank() -> "WooManager-v$versionName.apk"
-                raw.lowercase(Locale.US).endsWith(".apk") -> raw
-                else -> raw.substringBeforeLast('.') + ".apk"
-            }
-            return if (base.lowercase(Locale.US).endsWith(".apk")) base else "$base.apk"
-        }
+        get() = GitHubUpdateChecker.sanitizeApkFileName(apkFileName, versionName)
 
     val preferredDownloadUrl: String
         get() = apkDownloadUrl?.takeIf { it.startsWith("https://", ignoreCase = true) } ?: htmlUrl
@@ -49,10 +51,26 @@ data class GitHubReleaseInfo(
         } else null
 }
 
+enum class UpdateErrorKind {
+    OFFLINE,
+    RATE_LIMITED,
+    NO_RELEASE,
+    NO_APK_ASSET,
+    NETWORK,
+    HTTP,
+    PARSE,
+}
+
 sealed interface UpdateCheckResult {
     data class UpdateAvailable(val release: GitHubReleaseInfo) : UpdateCheckResult
     data class UpToDate(val currentVersion: String, val latestTag: String) : UpdateCheckResult
-    data class Error(val messageFa: String, val messageEn: String) : UpdateCheckResult
+    data class Error(
+        val messageFa: String,
+        val messageEn: String,
+        val kind: UpdateErrorKind = UpdateErrorKind.NETWORK,
+        val httpCode: Int? = null,
+        val releaseWithoutApk: GitHubReleaseInfo? = null,
+    ) : UpdateCheckResult
 }
 
 @JsonClass(generateAdapter = true)
@@ -76,37 +94,134 @@ internal data class GitHubAssetDto(
 )
 
 /**
- * Checks public GitHub Releases over HTTPS for newer WooManager versions that include a real .apk asset.
- * Strictly ignores .bin / non-APK assets.
+ * Checks the official WooManager GitHub Releases over HTTPS for newer stable releases
+ * containing an installable .apk asset.
+ *
+ * Security guarantees:
+ * - Strictly bound to [OFFICIAL_UPDATE_REPOSITORY] (`satinbest/WooManager`).
+ * - Rejects arbitrary repositories, non-HTTPS URLs, drafts, prereleases, and non-APK assets.
+ * - Embeds zero GitHub tokens or credentials.
  */
 object GitHubUpdateChecker {
+    const val OFFICIAL_UPDATE_REPOSITORY = "satinbest/WooManager"
+    const val OFFICIAL_UPDATE_REPO_URL = "https://github.com/satinbest/WooManager"
+    const val OFFICIAL_RELEASES_URL = "https://github.com/satinbest/WooManager/releases"
+    const val OFFICIAL_API_BASE_URL = "https://api.github.com"
+
+    const val AUTO_CHECK_MIN_INTERVAL_MS: Long = 30L * 60L * 1000L // 30 min throttle on app launch
+    const val MAX_APK_FILENAME_LENGTH = 100
+    private const val MAX_CHANGELOG_LENGTH = 16_000
+
     private val slugRegex = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    private val safeTagRegex = Regex("^[A-Za-z0-9._+-]{1,64}$")
 
     private val moshi: Moshi = Moshi.Builder()
         .addLast(KotlinJsonAdapterFactory())
         .build()
 
     private val releaseAdapter = moshi.adapter(GitHubReleaseDto::class.java)
-    private val releaseListType = com.squareup.moshi.Types.newParameterizedType(
+    private val releaseInfoAdapter = moshi.adapter(GitHubReleaseInfo::class.java)
+    private val releaseListType = Types.newParameterizedType(
         List::class.java,
         GitHubReleaseDto::class.java,
     )
     private val releaseListAdapter = moshi.adapter<List<GitHubReleaseDto>>(releaseListType)
 
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(false)
         .build()
 
+    fun buildNotificationEventKey(tagName: String): String {
+        val cleanTag = tagName.trim().take(64).ifBlank { "unknown" }
+        return "app_update_available:$cleanTag"
+    }
+
+    fun isSafeTag(tagName: String): Boolean {
+        val trimmed = tagName.trim()
+        return trimmed.isNotEmpty() && !trimmed.contains("..") && safeTagRegex.matches(trimmed)
+    }
+
+    fun isOfficialReleaseUrl(url: String?): Boolean {
+        val uri = parseSafeHttpsUri(url) ?: return false
+        val host = uri.host?.lowercase(Locale.US) ?: return false
+        if (host != "github.com") return false
+        val path = uri.rawPath.orEmpty()
+        return path.startsWith("/$OFFICIAL_UPDATE_REPOSITORY/", ignoreCase = true) &&
+            !path.contains("..")
+    }
+
+    fun isOfficialAssetUrl(url: String?): Boolean {
+        val uri = parseSafeHttpsUri(url) ?: return false
+        val host = uri.host?.lowercase(Locale.US) ?: return false
+        if (host != "github.com") return false
+        val path = uri.rawPath.orEmpty()
+        return path.startsWith("/$OFFICIAL_UPDATE_REPOSITORY/releases/download/", ignoreCase = true) &&
+            !path.contains("..") &&
+            path.lowercase(Locale.US).endsWith(".apk")
+    }
+
+    fun isValidApkFileName(name: String?): Boolean {
+        val trimmed = name?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.length > 160) return false
+        if (trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains("..")) return false
+        val lower = trimmed.lowercase(Locale.US)
+        return lower.endsWith(".apk") && !lower.endsWith(".bin")
+    }
+
+    fun sanitizeApkFileName(rawName: String?, versionName: String): String {
+        val fallbackVer = versionName.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_").take(24).ifBlank { "latest" }
+        val cleaned = rawName?.trim().orEmpty()
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
+            .replace("..", "_")
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .trim('.', '_')
+        val withExt = when {
+            cleaned.isBlank() -> "WooManager-v$fallbackVer.apk"
+            cleaned.lowercase(Locale.US).endsWith(".apk") -> cleaned
+            else -> cleaned.substringBeforeLast('.') + ".apk"
+        }
+        return if (withExt.length <= MAX_APK_FILENAME_LENGTH) {
+            withExt
+        } else {
+            val stem = withExt.removeSuffix(".apk").take(MAX_APK_FILENAME_LENGTH - 4).trimEnd('.', '_')
+            "${stem.ifBlank { "WooManager" }}.apk"
+        }
+    }
+
+    private fun parseSafeHttpsUri(raw: String?): URI? {
+        val cleaned = raw?.trim().orEmpty()
+        if (cleaned.isEmpty() || cleaned.any { it.isISOControl() || it.isWhitespace() }) return null
+        val uri = runCatching { URI(cleaned) }.getOrNull() ?: return null
+        if (!"https".equals(uri.scheme, ignoreCase = true)) return null
+        if (uri.userInfo != null) return null
+        if (uri.host.isNullOrBlank()) return null
+        if (uri.port != -1 && uri.port != 443) return null
+        return uri
+    }
+
     /**
-     * Normalizes user input such as:
-     * - "owner/repo"
-     * - "https://github.com/owner/repo"
-     * - "https://github.com/owner/repo/releases"
-     * - "github.com/owner/repo.git"
-     * Returns null if invalid or pointing to a non-GitHub host.
+     * Serializes a verified official release for persistent display when offline or when a
+     * later check fails. Rejects non-official URLs before encoding.
+     */
+    fun encodeCachedRelease(release: GitHubReleaseInfo): String? {
+        if (!release.isFromOfficialRepository) return null
+        return runCatching { releaseInfoAdapter.toJson(release) }.getOrNull()
+    }
+
+    fun decodeCachedRelease(json: String): GitHubReleaseInfo? {
+        if (json.isBlank()) return null
+        val parsed = runCatching { releaseInfoAdapter.fromJson(json) }.getOrNull() ?: return null
+        return if (parsed.isFromOfficialRepository && isSafeTag(parsed.tagName)) parsed else null
+    }
+
+    /**
+     * Legacy slug normalizer kept for existing utility unit tests.
+     * Production update checks ignore user input and strictly use [OFFICIAL_UPDATE_REPOSITORY].
      */
     fun normalizeRepoSlug(rawInput: String): String? {
         var cleaned = rawInput.trim()
@@ -118,7 +233,7 @@ object GitHubUpdateChecker {
             lower.startsWith("http://github.com/") -> cleaned.substring("http://github.com/".length)
             lower.startsWith("github.com/") -> cleaned.substring("github.com/".length)
             lower.startsWith("www.github.com/") -> cleaned.substring("www.github.com/".length)
-            lower.contains("://") -> return null // Reject non-GitHub URLs
+            lower.contains("://") -> return null
             else -> cleaned
         }
 
@@ -133,9 +248,16 @@ object GitHubUpdateChecker {
         return if (slugRegex.matches(candidate)) candidate else null
     }
 
+    fun isPrereleaseTag(rawTag: String): Boolean {
+        val cleaned = rawTag.trim().removePrefix("v").removePrefix("V")
+        val hyphenPart = cleaned.substringAfter('-', missingDelimiterValue = "")
+        return hyphenPart.isNotBlank()
+    }
+
     /**
-     * Compares two semantic version strings (e.g., "v1.0.10" vs "1.0.2").
+     * Compares two semantic version strings (e.g., "v1.0.31" vs "1.0.2").
      * Returns > 0 if [latest] is newer than [current], 0 if equal, < 0 if older.
+     * Rejects non-numeric/empty tags safely without downgrading.
      */
     fun compareVersions(latest: String, current: String): Int {
         fun parseParts(raw: String): List<Int> {
@@ -144,9 +266,11 @@ object GitHubUpdateChecker {
                 .removePrefix("V")
                 .substringBefore('-')
                 .substringBefore('+')
-            return cleaned.split('.')
-                .mapNotNull { it.trim().toIntOrNull() }
-                .ifEmpty { listOf(0) }
+            if (cleaned.isBlank()) return listOf(0)
+            val segments = cleaned.split('.')
+            val parsed = segments.map { seg -> seg.trim().toIntOrNull() }
+            if (parsed.any { it == null || it < 0 }) return listOf(0)
+            return parsed.filterNotNull().ifEmpty { listOf(0) }
         }
 
         val a = parseParts(latest)
@@ -163,61 +287,104 @@ object GitHubUpdateChecker {
     fun isNewerVersion(latestTag: String, currentVersion: String): Boolean =
         compareVersions(latestTag, currentVersion) > 0
 
-    private fun dtoToReleaseInfo(dto: GitHubReleaseDto): GitHubReleaseInfo? {
-        if (dto.draft == true) return null
+    private fun dtoToReleaseInfo(
+        dto: GitHubReleaseDto,
+        enforceOfficialSource: Boolean,
+    ): GitHubReleaseInfo? {
+        if (dto.draft == true || dto.prerelease == true) return null
         val tag = dto.tagName?.trim().orEmpty()
-        val htmlUrl = dto.htmlUrl?.trim().orEmpty()
-        if (tag.isBlank() || !htmlUrl.startsWith("https://", ignoreCase = true)) return null
+        if (!isSafeTag(tag) || isPrereleaseTag(tag)) return null
 
-        // Strictly accept only genuine .apk files (never .bin, .zip, or unsigned/unknown binaries)
+        val htmlUrl = dto.htmlUrl?.trim().orEmpty()
+        val htmlAllowed = if (enforceOfficialSource) {
+            isOfficialReleaseUrl(htmlUrl)
+        } else {
+            htmlUrl.startsWith("https://", ignoreCase = true)
+        }
+        if (!htmlAllowed) return null
+
+        // Strictly accept only genuine HTTPS .apk assets (never .bin, .zip, or non-official URLs).
         val apkAsset = dto.assets.orEmpty().firstOrNull { asset ->
             val url = asset.browserDownloadUrl.orEmpty().trim()
-            val name = asset.name.orEmpty().trim().lowercase(Locale.US)
-            url.startsWith("https://", ignoreCase = true) &&
-                name.endsWith(".apk") &&
-                !name.endsWith(".bin")
+            val name = asset.name.orEmpty().trim()
+            val validUrl = if (enforceOfficialSource) {
+                isOfficialAssetUrl(url)
+            } else {
+                url.startsWith("https://", ignoreCase = true)
+            }
+            validUrl && isValidApkFileName(name)
         }
+
+        val safeVersion = tag.removePrefix("v").removePrefix("V")
+        val sanitizedTitle = dto.name?.trim().orEmpty().take(160).ifBlank { "WooManager $tag" }
+        val sanitizedChangelog = dto.body?.trim().orEmpty().take(MAX_CHANGELOG_LENGTH)
 
         return GitHubReleaseInfo(
             tagName = tag,
-            versionName = tag.removePrefix("v").removePrefix("V"),
-            title = dto.name?.trim().orEmpty().ifBlank { "WooManager $tag" },
-            changelog = dto.body?.trim().orEmpty(),
+            versionName = safeVersion,
+            title = sanitizedTitle,
+            changelog = sanitizedChangelog,
             htmlUrl = htmlUrl,
             apkDownloadUrl = apkAsset?.browserDownloadUrl?.trim(),
             apkFileName = apkAsset?.name?.trim(),
-            apkSizeBytes = apkAsset?.size ?: 0L,
-            publishedAt = dto.publishedAt?.trim().orEmpty(),
+            apkSizeBytes = (apkAsset?.size ?: 0L).coerceAtLeast(0L),
+            publishedAt = dto.publishedAt?.trim().orEmpty().take(64),
         )
     }
 
     internal fun parseReleaseJson(json: String): GitHubReleaseInfo? {
         val dto = runCatching { releaseAdapter.fromJson(json) }.getOrNull() ?: return null
-        return dtoToReleaseInfo(dto)
+        return dtoToReleaseInfo(dto, enforceOfficialSource = false)
+    }
+
+    internal fun parseOfficialReleaseJson(json: String): GitHubReleaseInfo? {
+        val dto = runCatching { releaseAdapter.fromJson(json) }.getOrNull() ?: return null
+        return dtoToReleaseInfo(dto, enforceOfficialSource = true)
     }
 
     internal fun parseReleaseListBestApk(json: String): GitHubReleaseInfo? {
         val list = runCatching { releaseListAdapter.fromJson(json) }.getOrNull().orEmpty()
-        val candidates = list.mapNotNull { dtoToReleaseInfo(it) }
-        return candidates
-            .filter { it.hasApkAsset }
-            .maxWithOrNull { a, b -> compareVersions(a.tagName, b.tagName) }
+        val candidates = list.mapNotNull { dtoToReleaseInfo(it, enforceOfficialSource = false) }
+        return selectBestCandidate(candidates)
+    }
+
+    internal fun parseOfficialReleaseListBestApk(json: String): GitHubReleaseInfo? {
+        val list = runCatching { releaseListAdapter.fromJson(json) }.getOrNull().orEmpty()
+        val candidates = list.mapNotNull { dtoToReleaseInfo(it, enforceOfficialSource = true) }
+        return selectBestCandidate(candidates)
+    }
+
+    private fun selectBestCandidate(candidates: List<GitHubReleaseInfo>): GitHubReleaseInfo? {
+        if (candidates.isEmpty()) return null
+        val withApk = candidates.filter { it.hasApkAsset }
+        return withApk.maxWithOrNull { a, b -> compareVersions(a.tagName, b.tagName) }
             ?: candidates.maxWithOrNull { a, b -> compareVersions(a.tagName, b.tagName) }
     }
 
-    suspend fun checkLatestRelease(
-        repoInput: String,
-        currentVersion: String,
-    ): UpdateCheckResult = withContext(Dispatchers.IO) {
-        val slug = normalizeRepoSlug(repoInput)
-            ?: return@withContext UpdateCheckResult.Error(
-                messageFa = "آدرس مخزن گیت‌هاب معتبر نیست. مثال: username/WooManager",
-                messageEn = "Invalid GitHub repository. Example: username/WooManager",
-            )
+    fun shouldRunLaunchAutoCheck(
+        autoCheckEnabled: Boolean,
+        isOnline: Boolean,
+        lastCheckAtMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+        if (!autoCheckEnabled || !isOnline) return false
+        if (lastCheckAtMs <= 0L) return true
+        return (nowMs - lastCheckAtMs) >= AUTO_CHECK_MIN_INTERVAL_MS
+    }
 
-        val apiUrl = "https://api.github.com/repos/$slug/releases/latest"
-        val request = Request.Builder()
-            .url(apiUrl)
+    /**
+     * Checks the fixed official repository [OFFICIAL_UPDATE_REPOSITORY] for stable updates.
+     * Supports injecting [apiBaseUrl] and [client] exclusively for deterministic unit tests (MockWebServer).
+     */
+    suspend fun checkLatestRelease(
+        currentVersion: String,
+        apiBaseUrl: String = OFFICIAL_API_BASE_URL,
+        client: OkHttpClient = httpClient,
+    ): UpdateCheckResult = withContext(Dispatchers.IO) {
+        val cleanBase = apiBaseUrl.trimEnd('/')
+        val latestUrl = "$cleanBase/repos/$OFFICIAL_UPDATE_REPOSITORY/releases/latest"
+        val latestReq = Request.Builder()
+            .url(latestUrl)
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "WooManager-Android/$currentVersion")
             .build()
@@ -225,35 +392,60 @@ object GitHubUpdateChecker {
         try {
             var candidate: GitHubReleaseInfo? = null
             var lastHttpCode = 0
+            var hadMalformedResponse = false
 
-            // 1. Check /releases/latest first
-            httpClient.newCall(request).execute().use { response ->
+            client.newCall(latestReq).execute().use { response ->
                 lastHttpCode = response.code
-                if (response.code == 403) {
+                val remaining = response.header("X-RateLimit-Remaining")
+                if (response.code == 429 || (response.code == 403 && remaining != "1")) {
                     return@withContext UpdateCheckResult.Error(
-                        messageFa = "محدودیت موقت درخواست به گیت‌هاب (Rate Limit). چند دقیقه دیگر دوباره تلاش کنید.",
+                        messageFa = "محدودیت موقت درخواست به گیت‌هاب (Rate Limit). لطفاً چند دقیقه دیگر دوباره تلاش کنید.",
                         messageEn = "GitHub API rate limit reached. Please retry later.",
+                        kind = UpdateErrorKind.RATE_LIMITED,
+                        httpCode = response.code,
                     )
                 }
                 if (response.isSuccessful) {
                     val body = response.body?.string().orEmpty()
-                    candidate = parseReleaseJson(body)
+                    val parsed = parseOfficialReleaseJson(body)
+                    if (parsed != null) {
+                        candidate = parsed
+                    } else if (body.isNotBlank()) {
+                        hadMalformedResponse = true
+                    }
                 }
             }
 
-            // 2. Fallback to /releases list if /releases/latest returned 404 or had no .apk asset
-            if (candidate == null || !candidate!!.hasApkAsset) {
+            // Fallback to /releases list if /releases/latest returned 404, was a draft/prerelease, or lacked a valid APK
+            val currentCandidate = candidate
+            if (currentCandidate == null || !currentCandidate.hasOfficialApkAsset) {
                 val listReq = Request.Builder()
-                    .url("https://api.github.com/repos/$slug/releases?per_page=10")
+                    .url("$cleanBase/repos/$OFFICIAL_UPDATE_REPOSITORY/releases?per_page=10")
                     .header("Accept", "application/vnd.github+json")
                     .header("User-Agent", "WooManager-Android/$currentVersion")
                     .build()
-                httpClient.newCall(listReq).execute().use { response ->
+                client.newCall(listReq).execute().use { response ->
+                    val remaining = response.header("X-RateLimit-Remaining")
+                    if (response.code == 429 || response.code == 403 && remaining == "0") {
+                        return@withContext UpdateCheckResult.Error(
+                            messageFa = "محدودیت موقت درخواست به گیت‌هاب (Rate Limit). لطفاً چند دقیقه دیگر دوباره تلاش کنید.",
+                            messageEn = "GitHub API rate limit reached. Please retry later.",
+                            kind = UpdateErrorKind.RATE_LIMITED,
+                            httpCode = response.code,
+                        )
+                    }
                     if (response.isSuccessful) {
                         val listBody = response.body?.string().orEmpty()
-                        val best = parseReleaseListBestApk(listBody)
-                        if (best != null && (candidate == null || best.hasApkAsset)) {
-                            candidate = best
+                        val best = parseOfficialReleaseListBestApk(listBody)
+                        if (best != null) {
+                            candidate = when {
+                                currentCandidate == null -> best
+                                best.hasOfficialApkAsset && compareVersions(best.tagName, currentCandidate.tagName) >= 0 -> best
+                                !currentCandidate.hasOfficialApkAsset && best.hasOfficialApkAsset -> best
+                                else -> currentCandidate
+                            }
+                        } else if (currentCandidate == null && listBody.isNotBlank()) {
+                            hadMalformedResponse = true
                         }
                     } else if (lastHttpCode == 0) {
                         lastHttpCode = response.code
@@ -261,14 +453,23 @@ object GitHubUpdateChecker {
                 }
             }
 
-            val release = candidate ?: return@withContext when (lastHttpCode) {
-                404 -> UpdateCheckResult.Error(
-                    messageFa = "هنوز هیچ Release حاوی فایل APK در این مخزن گیت‌هاب منتشر نشده است.",
-                    messageEn = "No published release with an APK was found (404).",
+            val release = candidate ?: return@withContext when {
+                lastHttpCode == 404 -> UpdateCheckResult.Error(
+                    messageFa = "هنوز هیچ نسخه پایداری در مخزن رسمی WooManager منتشر نشده است.",
+                    messageEn = "No published stable release was found in the official WooManager repository.",
+                    kind = UpdateErrorKind.NO_RELEASE,
+                    httpCode = 404,
+                )
+                hadMalformedResponse -> UpdateCheckResult.Error(
+                    messageFa = "پاسخ دریافتی از گیت‌هاب نامعتبر یا فاقد نسخه پایدار رسمی بود.",
+                    messageEn = "Invalid or non-official release response from GitHub.",
+                    kind = UpdateErrorKind.PARSE,
                 )
                 else -> UpdateCheckResult.Error(
                     messageFa = "خطا در دریافت اطلاعات بروزرسانی از گیت‌هاب (کد $lastHttpCode).",
-                    messageEn = "Failed to fetch release info (HTTP $lastHttpCode).",
+                    messageEn = "Failed to fetch release info from GitHub (HTTP $lastHttpCode).",
+                    kind = UpdateErrorKind.HTTP,
+                    httpCode = lastHttpCode.takeIf { it > 0 },
                 )
             }
 
@@ -276,10 +477,12 @@ object GitHubUpdateChecker {
                 return@withContext UpdateCheckResult.UpToDate(currentVersion, release.tagName)
             }
 
-            if (!release.hasApkAsset) {
+            if (!release.hasOfficialApkAsset) {
                 return@withContext UpdateCheckResult.Error(
-                    messageFa = "نسخه جدید ${release.tagName} در گیت‌هاب ثبت شده، اما فایل APK آن هنوز آماده نشده است (فایل .bin پذیرفته نمی‌شود).",
-                    messageEn = "Release ${release.tagName} exists, but no .apk file is attached yet.",
+                    messageFa = "نسخه جدید ${release.tagName} منتشر شده، اما هنوز فایل APK رسمی به آن ضمیمه نشده است.",
+                    messageEn = "Release ${release.tagName} is published, but no official .apk asset is attached yet.",
+                    kind = UpdateErrorKind.NO_APK_ASSET,
+                    releaseWithoutApk = release,
                 )
             }
 
@@ -288,11 +491,13 @@ object GitHubUpdateChecker {
             UpdateCheckResult.Error(
                 messageFa = "خطا در اتصال به گیت‌هاب. اتصال اینترنت را بررسی کنید.",
                 messageEn = "Network error while contacting GitHub.",
+                kind = UpdateErrorKind.NETWORK,
             )
         } catch (t: Exception) {
             UpdateCheckResult.Error(
                 messageFa = t.localizedMessage ?: "خطای غیرمنتظره در بررسی بروزرسانی.",
                 messageEn = t.localizedMessage ?: "Unexpected update check error.",
+                kind = UpdateErrorKind.PARSE,
             )
         }
     }

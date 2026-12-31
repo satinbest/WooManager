@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.localization.AppLanguage
@@ -29,9 +30,14 @@ data class UserSettings(
     val notifyConnectionErrors: Boolean = true,
     val lowStockThreshold: Int = 5,
     val activeStoreId: String = "",
-    val githubRepoSlug: String = "",
+    val githubRepoSlug: String = "", // Legacy preference preserved safely; ignored by fixed-source updater
     val autoCheckUpdates: Boolean = true,
     val dismissedUpdateTag: String = "",
+    val lastUpdateCheckAt: Long = 0L,
+    val lastSeenUpdateTag: String = "",
+    val cachedUpdateJson: String = "",
+    val lastUpdateDownloadId: Long = -1L,
+    val lastUpdateDownloadTag: String = "",
     val invoiceSellerName: String = "",
     val invoiceSellerPhone: String = "",
     val invoiceSellerAddress: String = "",
@@ -66,9 +72,14 @@ class AppPreferences(private val context: Context) {
         val NOTIFY_CONNECTION_ERRORS = booleanPreferencesKey("notify_connection_errors")
         val LOW_STOCK_THRESHOLD = intPreferencesKey("low_stock_threshold")
         val ACTIVE_STORE_ID = stringPreferencesKey("active_store_id")
-        val GITHUB_REPO_SLUG = stringPreferencesKey("github_repo_slug")
+        val GITHUB_REPO_SLUG = stringPreferencesKey("github_repo_slug") // Legacy ignored key
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val DISMISSED_UPDATE_TAG = stringPreferencesKey("dismissed_update_tag")
+        val LAST_UPDATE_CHECK_AT = longPreferencesKey("last_update_check_at")
+        val LAST_SEEN_UPDATE_TAG = stringPreferencesKey("last_seen_update_tag")
+        val CACHED_UPDATE_JSON = stringPreferencesKey("cached_update_json")
+        val LAST_UPDATE_DOWNLOAD_ID = longPreferencesKey("last_update_download_id")
+        val LAST_UPDATE_DOWNLOAD_TAG = stringPreferencesKey("last_update_download_tag")
         val INVOICE_SELLER_NAME = stringPreferencesKey("invoice_seller_name")
         val INVOICE_SELLER_PHONE = stringPreferencesKey("invoice_seller_phone")
         val INVOICE_SELLER_ADDRESS = stringPreferencesKey("invoice_seller_address")
@@ -115,6 +126,11 @@ class AppPreferences(private val context: Context) {
             githubRepoSlug = prefs[Keys.GITHUB_REPO_SLUG] ?: "",
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
             dismissedUpdateTag = prefs[Keys.DISMISSED_UPDATE_TAG] ?: "",
+            lastUpdateCheckAt = (prefs[Keys.LAST_UPDATE_CHECK_AT] ?: 0L).coerceAtLeast(0L),
+            lastSeenUpdateTag = prefs[Keys.LAST_SEEN_UPDATE_TAG] ?: "",
+            cachedUpdateJson = prefs[Keys.CACHED_UPDATE_JSON] ?: "",
+            lastUpdateDownloadId = prefs[Keys.LAST_UPDATE_DOWNLOAD_ID] ?: -1L,
+            lastUpdateDownloadTag = prefs[Keys.LAST_UPDATE_DOWNLOAD_TAG] ?: "",
             invoiceSellerName = prefs[Keys.INVOICE_SELLER_NAME] ?: "",
             invoiceSellerPhone = prefs[Keys.INVOICE_SELLER_PHONE] ?: "",
             invoiceSellerAddress = prefs[Keys.INVOICE_SELLER_ADDRESS] ?: "",
@@ -198,6 +214,25 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setDismissedUpdateTag(tag: String) {
         context.appPrefsDataStore.edit { it[Keys.DISMISSED_UPDATE_TAG] = tag.trim() }
+    }
+
+    suspend fun setLastUpdateCheckAt(timestampMs: Long) {
+        context.appPrefsDataStore.edit { it[Keys.LAST_UPDATE_CHECK_AT] = timestampMs.coerceAtLeast(0L) }
+    }
+
+    suspend fun setLastSeenUpdateTag(tag: String) {
+        context.appPrefsDataStore.edit { it[Keys.LAST_SEEN_UPDATE_TAG] = tag.trim() }
+    }
+
+    suspend fun setCachedUpdateJson(json: String) {
+        context.appPrefsDataStore.edit { it[Keys.CACHED_UPDATE_JSON] = json }
+    }
+
+    suspend fun setLastUpdateDownload(downloadId: Long, tag: String) {
+        context.appPrefsDataStore.edit { prefs ->
+            prefs[Keys.LAST_UPDATE_DOWNLOAD_ID] = downloadId
+            prefs[Keys.LAST_UPDATE_DOWNLOAD_TAG] = tag.trim()
+        }
     }
 
     suspend fun setInvoiceSellerProfile(

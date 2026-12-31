@@ -90,6 +90,7 @@ object WooRoutes {
     const val NOTIFICATIONS = "notifications"
     const val SETTINGS = "settings"
     const val INVOICE_SETTINGS = "settings/invoice"
+    const val APP_UPDATES = "updates/app"
     const val ABOUT = "about"
 }
 
@@ -341,21 +342,12 @@ private fun WooMainShell(
 ) {
     val strings = LocalAppStrings.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
 
-    val availableRelease = updateState.availableRelease
-    if (updateState.showUpdateDialog && availableRelease != null) {
-        AppUpdateDialog(
-            release = availableRelease,
-            isFa = settings.language.isRtl,
-            calendarType = settings.calendarType,
-            language = settings.language,
-            onDismiss = { skip -> viewModel.dismissUpdateDialog(skipThisVersion = skip) },
-        )
-    }
+    // Update notifications arrive calmly via the Notification Center, badge, subtle bell motion,
+    // and optional OS notification — never by interrupting the user with an automatic modal dialog.
 
     val tabs = remember(strings) {
         listOf(
@@ -377,6 +369,17 @@ private fun WooMainShell(
     // Consume validated notification deep-link destinations strictly AFTER authentication succeeds.
     LaunchedEffect(pendingTarget, stores, activeStore?.id) {
         val target = pendingTarget ?: return@LaunchedEffect
+
+        // App-level update notifications are independent of any WooCommerce store.
+        if (target is NotificationTarget.AppUpdate) {
+            viewModel.markNotificationReadByEvent(target.storeId, target.eventId)
+            navController.navigate(WooRoutes.APP_UPDATES) {
+                launchSingleTop = true
+            }
+            viewModel.consumeNotificationTarget(target.eventId)
+            return@LaunchedEffect
+        }
+
         val targetStore = stores.firstOrNull { it.id == target.storeId }
         if (targetStore == null) {
             viewModel.consumeNotificationTarget(target.eventId)
@@ -434,6 +437,7 @@ private fun WooMainShell(
                     launchSingleTop = true
                 }
             }
+            is NotificationTarget.AppUpdate -> Unit
         }
         viewModel.consumeNotificationTarget(target.eventId)
     }
@@ -724,6 +728,7 @@ private fun WooMainShell(
                             onBack = { navController.popBackStack() },
                             onOpenInvoiceSettings = { navController.navigateSingleTopSafe(WooRoutes.INVOICE_SETTINGS) },
                             onOpenStoreHealth = { id -> navController.navigateSingleTopSafe("stores/health/$id") },
+                            onOpenAppUpdates = { navController.navigateSingleTopSafe(WooRoutes.APP_UPDATES) },
                         )
                     }
                     composable(WooRoutes.INVOICE_SETTINGS) {
@@ -732,7 +737,23 @@ private fun WooMainShell(
                             onBack = { navController.popBackStack() },
                         )
                     }
-                    composable(WooRoutes.ABOUT) { AboutAndSystemScreen(viewModel, onBack = { navController.popBackStack() }) }
+                    composable(WooRoutes.APP_UPDATES) {
+                        com.example.feature.updates.AppUpdateScreen(
+                            viewModel = viewModel,
+                            onBack = {
+                                if (!navController.popBackStack()) {
+                                    navController.navigateTabSafe(WooRoutes.DASHBOARD)
+                                }
+                            },
+                        )
+                    }
+                    composable(WooRoutes.ABOUT) {
+                        AboutAndSystemScreen(
+                            viewModel = viewModel,
+                            onBack = { navController.popBackStack() },
+                            onOpenAppUpdates = { navController.navigateSingleTopSafe(WooRoutes.APP_UPDATES) },
+                        )
+                    }
                 }
             }
         }

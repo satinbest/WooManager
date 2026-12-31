@@ -33,7 +33,11 @@ fun ReviewsScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AboutAndSystemScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
+fun AboutAndSystemScreen(
+    viewModel: WooAppViewModel,
+    onBack: () -> Unit,
+    onOpenAppUpdates: () -> Unit = {},
+) {
     val strings = LocalAppStrings.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val store by viewModel.activeStore.collectAsStateWithLifecycle()
@@ -71,7 +75,10 @@ fun AboutAndSystemScreen(viewModel: WooAppViewModel, onBack: () -> Unit) {
                 }
             }
             item {
-                AppUpdateSectionCard(viewModel = viewModel)
+                AppUpdateSectionCard(
+                    viewModel = viewModel,
+                    onOpenUpdates = onOpenAppUpdates,
+                )
             }
             info?.let { sys ->
                 item {

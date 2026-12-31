@@ -3,10 +3,12 @@ package com.example.feature.dashboard
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -81,18 +83,56 @@ fun DashboardTopHeader(
     onNavigateStores: () -> Unit,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
+    updateAvailableTag: String? = null,
+    updateBellTriggerTag: String? = null,
+    onUpdateBellAnimated: (String) -> Unit = {},
 ) {
     val isFa = language == AppLanguage.FA
     val palette = rememberWooAnalyticsPalette()
     val reducedMotion = rememberReducedMotion()
+    val bellRotation = remember { Animatable(0f) }
+
+    // Restrained two-oscillation rotation when a newly discovered release arrives while visible.
+    LaunchedEffect(updateBellTriggerTag, reducedMotion) {
+        val tag = updateBellTriggerTag?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        if (reducedMotion) {
+            bellRotation.snapTo(0f)
+        } else {
+            bellRotation.snapTo(0f)
+            bellRotation.animateTo(
+                targetValue = 0f,
+                animationSpec = keyframes {
+                    durationMillis = 680
+                    12f at 110
+                    -10f at 240
+                    7f at 380
+                    -5f at 520
+                    0f at 680
+                },
+            )
+        }
+        onUpdateBellAnimated(tag)
+    }
+
     val badgeLabel = remember(unreadNotifications, language) {
         NotificationFormatter.badgeText(unreadNotifications, language)
     }
-    val bellDesc = if (unreadNotifications > 0) {
-        if (isFa) "مرکز اعلان‌ها، ${PersianNumbers.formatDigits(unreadNotifications.toString(), true)} اعلان خوانده‌نشده"
-        else "Notifications, $unreadNotifications unread"
-    } else {
-        if (isFa) "مرکز اعلان‌ها" else "Notifications"
+    val hasUpdate = !updateAvailableTag.isNullOrBlank()
+    val bellDesc = buildString {
+        if (unreadNotifications > 0) {
+            append(
+                if (isFa) "مرکز اعلان‌ها، ${PersianNumbers.formatDigits(unreadNotifications.toString(), true)} اعلان خوانده‌نشده"
+                else "Notifications, $unreadNotifications unread",
+            )
+        } else {
+            append(if (isFa) "مرکز اعلان‌ها" else "Notifications")
+        }
+        if (hasUpdate) {
+            append(
+                if (isFa) "، بروزرسانی جدید برنامه ($updateAvailableTag) موجود است"
+                else ", new app update ($updateAvailableTag) available",
+            )
+        }
     }
 
     Row(
@@ -188,10 +228,12 @@ fun DashboardTopHeader(
                     },
                 ) {
                     Icon(
-                        imageVector = if (unreadNotifications > 0) Icons.Outlined.NotificationsActive else Icons.Outlined.Notifications,
+                        imageVector = if (unreadNotifications > 0 || hasUpdate) Icons.Outlined.NotificationsActive else Icons.Outlined.Notifications,
                         contentDescription = bellDesc,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp),
+                        tint = if (hasUpdate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .rotate(bellRotation.value),
                     )
                 }
             }

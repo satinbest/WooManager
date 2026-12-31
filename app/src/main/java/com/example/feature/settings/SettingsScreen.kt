@@ -103,6 +103,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenInvoiceSettings: () -> Unit = {},
     onOpenStoreHealth: (String) -> Unit = {},
+    onOpenAppUpdates: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -195,7 +196,12 @@ fun SettingsScreen(
         onOpenInvoiceSettings = onOpenInvoiceSettings,
         onOpenStoreHealth = onOpenStoreHealth,
         onClearActiveStoreCache = { viewModel.clearActiveStoreCache() },
-        updateSectionContent = { AppUpdateSectionCard(viewModel = viewModel) },
+        updateSectionContent = {
+            AppUpdateSectionCard(
+                viewModel = viewModel,
+                onOpenUpdates = onOpenAppUpdates,
+            )
+        },
     )
 }
 

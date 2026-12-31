@@ -21,6 +21,7 @@ import com.example.feature.notifications.NotificationCategory
 import com.example.feature.notifications.NotificationFilterState
 import com.example.feature.notifications.NotificationReadFilter
 import com.example.feature.notifications.NotificationRecord
+import com.example.feature.notifications.NotificationRouter
 import com.example.feature.notifications.NotificationTarget
 import com.example.feature.notifications.NotificationType
 import kotlinx.coroutines.Job
@@ -67,9 +68,14 @@ data class DashboardUiState(
 data class AppUpdateUiState(
     val isChecking: Boolean = false,
     val availableRelease: GitHubReleaseInfo? = null,
+    val releaseWithoutApk: GitHubReleaseInfo? = null,
     val upToDateTag: String? = null,
     val errorMessage: String? = null,
-    val showUpdateDialog: Boolean = false,
+    val errorKind: com.example.core.network.UpdateErrorKind? = null,
+    val bellAnimationTriggerTag: String? = null,
+    val isStartingDownload: Boolean = false,
+    val downloadProgress: com.example.core.common.ExternalActions.DownloadProgressSnapshot =
+        com.example.core.common.ExternalActions.DownloadProgressSnapshot(),
 )
 
 class WooAppViewModel(
@@ -217,6 +223,7 @@ class WooAppViewModel(
         private const val KEY_PENDING_ENTITY_ID = "wm_pending_entity_id"
         private const val KEY_PENDING_SECONDARY_ID = "wm_pending_secondary_id"
         private const val KEY_PENDING_EVENT_ID = "wm_pending_event_id"
+        private const val KEY_PENDING_VERSION_TAG = "wm_pending_version_tag"
         private const val KEY_LAST_NOTIF_EVENT_ID = "wm_last_notif_event_id"
 
         private const val KEY_ORDER_SEARCH = "wm_order_search"
@@ -257,7 +264,18 @@ class WooAppViewModel(
             NotificationType.PRODUCT_REVIEW ->
                 if (entityId <= 0L) null else NotificationTarget.ProductReview(type, storeId, entityId, secondaryId, eventId)
             NotificationType.STORE_CONNECTION_ERROR ->
-                NotificationTarget.StoreHealth(type, storeId, eventId)
+                if (storeId == NotificationRouter.APP_SCOPE_STORE_ID) null
+                else NotificationTarget.StoreHealth(type, storeId, eventId)
+            NotificationType.APP_UPDATE_AVAILABLE -> {
+                val versionTag = h.get<String>(KEY_PENDING_VERSION_TAG).orEmpty().trim()
+                if (storeId != NotificationRouter.APP_SCOPE_STORE_ID || versionTag.isBlank()) null
+                else NotificationTarget.AppUpdate(
+                    type = type,
+                    storeId = NotificationRouter.APP_SCOPE_STORE_ID,
+                    versionTag = versionTag,
+                    eventId = eventId,
+                )
+            }
         }
     }
 
@@ -269,12 +287,16 @@ class WooAppViewModel(
             h.remove<Long>(KEY_PENDING_ENTITY_ID)
             h.remove<Long>(KEY_PENDING_SECONDARY_ID)
             h.remove<String>(KEY_PENDING_EVENT_ID)
+            h.remove<String>(KEY_PENDING_VERSION_TAG)
         } else {
             h[KEY_PENDING_TYPE] = target.type.wireValue
             h[KEY_PENDING_STORE_ID] = target.storeId
             h[KEY_PENDING_ENTITY_ID] = target.primaryEntityId
             h[KEY_PENDING_SECONDARY_ID] = (target as? NotificationTarget.ProductReview)?.productId ?: 0L
             h[KEY_PENDING_EVENT_ID] = target.eventId
+            val vTag = (target as? NotificationTarget.AppUpdate)?.versionTag
+            if (vTag.isNullOrBlank()) h.remove<String>(KEY_PENDING_VERSION_TAG)
+            else h[KEY_PENDING_VERSION_TAG] = vTag
         }
     }
 
@@ -432,8 +454,26 @@ class WooAppViewModel(
             )
             _isSettingsLoaded.value = true
 
-            // Automatically check GitHub Releases once per app launch if a repo is configured
-            if (loadedSettings.autoCheckUpdates && loadedSettings.githubRepoSlug.isNotBlank() && container.networkMonitor.isOnlineNow()) {
+            // Hydrate last verified official release from cache (never drops info when offline/error).
+            val cachedRelease = GitHubUpdateChecker.decodeCachedRelease(loadedSettings.cachedUpdateJson)
+                ?.takeIf { GitHubUpdateChecker.isNewerVersion(it.tagName, BuildConfig.VERSION_NAME) }
+            if (cachedRelease != null) {
+                _updateState.update { it.copy(availableRelease = cachedRelease) }
+            }
+
+            // Ensure dedicated 24-hour periodic background update check matches user preference.
+            com.example.feature.updates.AppUpdateScheduler.schedulePeriodicCheck(
+                context = container.appContext,
+                enabled = loadedSettings.autoCheckUpdates,
+            )
+
+            // Automatically check official GitHub Releases once per app launch when online (throttled).
+            if (GitHubUpdateChecker.shouldRunLaunchAutoCheck(
+                    autoCheckEnabled = loadedSettings.autoCheckUpdates,
+                    isOnline = container.networkMonitor.isOnlineNow(),
+                    lastCheckAtMs = loadedSettings.lastUpdateCheckAt,
+                )
+            ) {
                 checkForAppUpdates(manual = false)
             }
         }
@@ -1407,63 +1447,28 @@ class WooAppViewModel(
         }
     }
 
-    // ---------------- GitHub Releases Update Checker ----------------
-    fun saveGithubRepoSlug(rawInput: String, checkNow: Boolean = true): Boolean {
-        val isFa = settings.value.language == AppLanguage.FA
-        val cleaned = rawInput.trim()
-        if (cleaned.isEmpty()) {
-            viewModelScope.launch {
-                container.preferences.setGithubRepoSlug("")
-                _updateState.value = AppUpdateUiState()
-                emitMessage(if (isFa) "آدرس مخزن گیت‌هاب پاک شد." else "GitHub repository cleared.")
-            }
-            return true
-        }
-        val normalized = GitHubUpdateChecker.normalizeRepoSlug(cleaned)
-        if (normalized == null) {
-            _updateState.update {
-                it.copy(
-                    errorMessage = if (isFa) "فرمت مخزن معتبر نیست. مثال: username/WooManager"
-                    else "Invalid repository format. Example: username/WooManager"
-                )
-            }
-            return false
-        }
-        viewModelScope.launch {
-            container.preferences.setGithubRepoSlug(normalized)
-            container.preferences.setDismissedUpdateTag("")
-            _updateState.update { it.copy(errorMessage = null, upToDateTag = null) }
-            emitMessage(if (isFa) "مخزن $normalized ذخیره شد." else "Saved repository $normalized.")
-            if (checkNow) checkForAppUpdates(manual = true, overrideRepo = normalized)
-        }
-        return true
-    }
-
+    // ---------------- Official GitHub Releases Updater ----------------
     fun setAutoCheckUpdates(enabled: Boolean) {
-        viewModelScope.launch { container.preferences.setAutoCheckUpdates(enabled) }
+        viewModelScope.launch {
+            container.preferences.setAutoCheckUpdates(enabled)
+            com.example.feature.updates.AppUpdateScheduler.schedulePeriodicCheck(
+                context = container.appContext,
+                enabled = enabled,
+            )
+        }
     }
 
-    fun checkForAppUpdates(manual: Boolean = true, overrideRepo: String? = null) {
+    fun checkForAppUpdates(manual: Boolean = true) {
+        if (_updateState.value.isChecking) return
         val prefs = settings.value
         val isFa = prefs.language == AppLanguage.FA
-        val repo = (overrideRepo ?: prefs.githubRepoSlug).trim()
-        if (repo.isBlank()) {
-            if (manual) {
-                _updateState.update {
-                    it.copy(
-                        isChecking = false,
-                        errorMessage = if (isFa) "ابتدا آدرس مخزن گیت‌هاب پروژه (مثل username/WooManager) را وارد و ذخیره کنید."
-                        else "Enter and save the GitHub repository first (e.g. username/WooManager).",
-                    )
-                }
-            }
-            return
-        }
+
         if (!container.networkMonitor.isOnlineNow()) {
             if (manual) {
                 _updateState.update {
                     it.copy(
                         isChecking = false,
+                        errorKind = com.example.core.network.UpdateErrorKind.OFFLINE,
                         errorMessage = if (isFa) "برای بررسی بروزرسانی نیاز به اتصال اینترنت است."
                         else "Internet connection is required to check for updates.",
                     )
@@ -1473,20 +1478,54 @@ class WooAppViewModel(
         }
 
         viewModelScope.launch {
-            _updateState.update { it.copy(isChecking = true, errorMessage = null, upToDateTag = null) }
-            when (val res = GitHubUpdateChecker.checkLatestRelease(repo, BuildConfig.VERSION_NAME)) {
+            _updateState.update {
+                it.copy(
+                    isChecking = true,
+                    errorMessage = null,
+                    errorKind = null,
+                    releaseWithoutApk = null,
+                )
+            }
+            when (val res = GitHubUpdateChecker.checkLatestRelease(BuildConfig.VERSION_NAME)) {
                 is UpdateCheckResult.UpdateAvailable -> {
-                    val skipped = !manual && res.release.tagName == prefs.dismissedUpdateTag
+                    val now = System.currentTimeMillis()
+                    container.preferences.setLastUpdateCheckAt(now)
+                    GitHubUpdateChecker.encodeCachedRelease(res.release)?.let { json ->
+                        container.preferences.setCachedUpdateJson(json)
+                    }
+                    val currentSettings = settings.value
+                    val isSkipped = res.release.tagName == currentSettings.dismissedUpdateTag
+                    val shouldAnimateBell = !isSkipped && res.release.tagName != currentSettings.lastSeenUpdateTag
+
+                    // Persist at most one app-level Notification Center record per release tag (no modal popup!).
+                    if (!isSkipped) {
+                        val insertedId = container.notificationRepository.recordAppUpdateIfNew(
+                            tagName = res.release.tagName,
+                            versionName = res.release.versionName,
+                            timestamp = now,
+                        )
+                        if (insertedId != null && insertedId > 0L) {
+                            com.example.feature.updates.AppUpdateScheduler.postUpdateNotification(
+                                context = container.appContext,
+                                tagName = res.release.tagName,
+                                versionName = res.release.versionName,
+                                language = currentSettings.language,
+                            )
+                        }
+                    }
+
                     _updateState.update {
                         it.copy(
                             isChecking = false,
                             availableRelease = res.release,
+                            releaseWithoutApk = null,
                             upToDateTag = null,
                             errorMessage = null,
-                            showUpdateDialog = !skipped,
+                            errorKind = null,
+                            bellAnimationTriggerTag = if (shouldAnimateBell) res.release.tagName else it.bellAnimationTriggerTag,
                         )
                     }
-                    if (manual && !skipped) {
+                    if (manual) {
                         emitMessage(
                             if (isFa) "نسخه جدید ${res.release.tagName} در دسترس است!"
                             else "New version ${res.release.tagName} available!"
@@ -1494,26 +1533,33 @@ class WooAppViewModel(
                     }
                 }
                 is UpdateCheckResult.UpToDate -> {
+                    container.preferences.setLastUpdateCheckAt(System.currentTimeMillis())
+                    container.preferences.setCachedUpdateJson("")
                     _updateState.update {
                         it.copy(
                             isChecking = false,
                             availableRelease = null,
+                            releaseWithoutApk = null,
                             upToDateTag = res.latestTag,
                             errorMessage = null,
-                            showUpdateDialog = false,
+                            errorKind = null,
+                            bellAnimationTriggerTag = null,
                         )
                     }
                     if (manual) {
                         emitMessage(
-                            if (isFa) "برنامه روی آخرین نسخه (${res.currentVersion}) است."
-                            else "App is up to date (${res.currentVersion})."
+                            if (isFa) "برنامه شما به‌روز است (${res.currentVersion})."
+                            else "Your app is up to date (${res.currentVersion})."
                         )
                     }
                 }
                 is UpdateCheckResult.Error -> {
+                    // Never clear last verified availableRelease on transient network/API errors.
                     _updateState.update {
                         it.copy(
                             isChecking = false,
+                            releaseWithoutApk = res.releaseWithoutApk,
+                            errorKind = if (manual) res.kind else it.errorKind,
                             errorMessage = if (manual) (if (isFa) res.messageFa else res.messageEn) else null,
                         )
                     }
@@ -1522,18 +1568,102 @@ class WooAppViewModel(
         }
     }
 
-    fun openUpdateDialog() {
-        if (_updateState.value.availableRelease != null) {
-            _updateState.update { it.copy(showUpdateDialog = true) }
+    fun markUpdateBellAnimated(tagName: String) {
+        val cleanTag = tagName.trim()
+        if (cleanTag.isBlank()) return
+        _updateState.update {
+            if (it.bellAnimationTriggerTag == cleanTag) it.copy(bellAnimationTriggerTag = null) else it
+        }
+        viewModelScope.launch {
+            container.preferences.setLastSeenUpdateTag(cleanTag)
         }
     }
 
-    fun dismissUpdateDialog(skipThisVersion: Boolean = false) {
-        val tag = _updateState.value.availableRelease?.tagName.orEmpty()
-        _updateState.update { it.copy(showUpdateDialog = false) }
-        if (skipThisVersion && tag.isNotBlank()) {
-            viewModelScope.launch { container.preferences.setDismissedUpdateTag(tag) }
+    fun skipUpdateVersion(tagName: String) {
+        val cleanTag = tagName.trim()
+        if (cleanTag.isBlank()) return
+        val isFa = settings.value.language == AppLanguage.FA
+        _updateState.update { it.copy(bellAnimationTriggerTag = null) }
+        viewModelScope.launch {
+            container.preferences.setDismissedUpdateTag(cleanTag)
+            container.preferences.setLastSeenUpdateTag(cleanTag)
+            emitMessage(
+                if (isFa) "اعلان‌های نسخه $cleanTag رد شد."
+                else "Alerts for $cleanTag skipped."
+            )
         }
+    }
+
+    fun startUpdateDownload(release: GitHubReleaseInfo) {
+        val isFa = settings.value.language == AppLanguage.FA
+        val state = _updateState.value
+        if (state.isStartingDownload || state.downloadProgress.isActive) return
+
+        val url = release.apkDownloadUrl
+        if (url.isNullOrBlank() || !release.hasOfficialApkAsset) {
+            emitMessage(
+                if (isFa) "فایل APK معتبر از مخزن رسمی برای این نسخه یافت نشد."
+                else "No valid official APK asset found for this release."
+            )
+            return
+        }
+
+        _updateState.update { it.copy(isStartingDownload = true) }
+        viewModelScope.launch {
+            val downloadId = com.example.core.common.ExternalActions.downloadOfficialApkViaSystemManager(
+                context = container.appContext,
+                url = url,
+                fileName = release.safeApkFileName,
+                versionName = release.versionName,
+                title = release.safeApkFileName,
+                description = if (isFa) "در حال دانلود فایل APK نسخه ${release.versionName}"
+                else "Downloading WooManager ${release.versionName} APK",
+            )
+            if (downloadId > 0L) {
+                container.preferences.setLastUpdateDownload(downloadId, release.tagName)
+                val snapshot = com.example.core.common.ExternalActions.queryDownloadStatus(container.appContext, downloadId)
+                _updateState.update {
+                    it.copy(
+                        isStartingDownload = false,
+                        downloadProgress = snapshot.copy(
+                            downloadId = downloadId,
+                            status = if (snapshot.status == com.example.core.common.ExternalActions.DownloadStatus.NONE) {
+                                com.example.core.common.ExternalActions.DownloadStatus.PENDING
+                            } else snapshot.status,
+                        ),
+                    )
+                }
+                emitMessage(
+                    if (isFa) "دانلود ${release.safeApkFileName} آغاز شد."
+                    else "Downloading ${release.safeApkFileName} started."
+                )
+            } else {
+                _updateState.update {
+                    it.copy(
+                        isStartingDownload = false,
+                        downloadProgress = com.example.core.common.ExternalActions.DownloadProgressSnapshot(
+                            status = com.example.core.common.ExternalActions.DownloadStatus.FAILED,
+                        ),
+                    )
+                }
+                emitMessage(
+                    if (isFa) "آغاز دانلود فایل APK ناموفق بود."
+                    else "Could not start APK download."
+                )
+            }
+        }
+    }
+
+    fun refreshUpdateDownloadProgress() {
+        val currentId = _updateState.value.downloadProgress.downloadId.takeIf { it > 0L }
+            ?: settings.value.lastUpdateDownloadId.takeIf { it > 0L }
+            ?: return
+        val activeTag = _updateState.value.availableRelease?.tagName
+        val storedTag = settings.value.lastUpdateDownloadTag
+        if (activeTag != null && storedTag.isNotBlank() && storedTag != activeTag) return
+
+        val snapshot = com.example.core.common.ExternalActions.queryDownloadStatus(container.appContext, currentId)
+        _updateState.update { it.copy(downloadProgress = snapshot) }
     }
 
     fun clearActiveStoreCache() {

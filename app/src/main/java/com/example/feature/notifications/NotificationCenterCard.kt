@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.RateReview
 import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.DropdownMenu
@@ -229,10 +230,11 @@ internal fun NotificationHistoryCard(
     } else {
         ""
     }
-    val storeLabel = if (isStoreRemoved) {
-        "${record.storeName} (${if (isFa) "حذف‌شده" else "Removed"})"
-    } else {
-        record.storeName
+    val isAppLevel = record.storeId == NotificationRouter.APP_SCOPE_STORE_ID
+    val storeLabel = when {
+        isAppLevel -> "WooManager"
+        isStoreRemoved -> "${record.storeName} (${if (isFa) "حذف‌شده" else "Removed"})"
+        else -> record.storeName
     }
 
     Surface(
@@ -349,10 +351,10 @@ internal fun NotificationHistoryCard(
                         itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         Surface(
-                            color = if (isStoreRemoved) {
-                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
+                            color = when {
+                                isAppLevel -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                isStoreRemoved -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
                             },
                             shape = RoundedCornerShape(6.dp),
                             modifier = Modifier.testTag("notif_store_badge_${record.id}"),
@@ -363,22 +365,22 @@ internal fun NotificationHistoryCard(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Storefront,
+                                    imageVector = if (isAppLevel) Icons.Outlined.SystemUpdate else Icons.Outlined.Storefront,
                                     contentDescription = null,
-                                    tint = if (isStoreRemoved) {
-                                        MaterialTheme.colorScheme.onErrorContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = when {
+                                        isAppLevel -> MaterialTheme.colorScheme.onPrimaryContainer
+                                        isStoreRemoved -> MaterialTheme.colorScheme.onErrorContainer
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                                     },
                                     modifier = Modifier.size(12.dp),
                                 )
                                 Text(
                                     text = storeLabel,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isStoreRemoved) {
-                                        MaterialTheme.colorScheme.onErrorContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = when {
+                                        isAppLevel -> MaterialTheme.colorScheme.onPrimaryContainer
+                                        isStoreRemoved -> MaterialTheme.colorScheme.onErrorContainer
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                                     },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -463,7 +465,7 @@ internal fun categoryIcon(category: NotificationCategory): ImageVector = when (c
     NotificationCategory.INVENTORY -> Icons.Outlined.Inventory2
     NotificationCategory.REVIEWS -> Icons.Outlined.RateReview
     NotificationCategory.CONNECTION -> Icons.Outlined.WifiOff
-    NotificationCategory.SYSTEM -> Icons.Outlined.Sync
+    NotificationCategory.SYSTEM -> Icons.Outlined.SystemUpdate
 }
 
 @Composable
@@ -477,5 +479,6 @@ internal fun iconAndColorFor(type: NotificationType): Pair<ImageVector, Color> {
         NotificationType.OUT_OF_STOCK -> Icons.Outlined.ProductionQuantityLimits to cs.error
         NotificationType.PRODUCT_REVIEW -> Icons.Outlined.RateReview to cs.tertiary
         NotificationType.STORE_CONNECTION_ERROR -> Icons.Outlined.WifiOff to cs.error
+        NotificationType.APP_UPDATE_AVAILABLE -> Icons.Outlined.SystemUpdate to cs.primary
     }
 }
