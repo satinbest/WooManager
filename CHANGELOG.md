@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.29 (2026-12-31)
+- بازطراحی صفحه‌های «اتصال فروشگاه» (`StoreConnectScreen`) و «سلامت اتصال» (`StoreHealthScreen`) بر اساس زبان طراحی «WooManager — Refined Commerce» و ماژولارسازی در فایل‌های `StoreConnectComponents.kt` و `StoreHealthComponents.kt` با حفظ دست‌نخورده `BiometricLockScreen`، مدیریت فروشگاه‌ها، تنظیمات، رمزنگاری کلیدها و قراردادهای `DiagnosticSanitizer` / `DiagnosticReportBuilder`.
+- رفع باگ نشت وضعیت در فرم اتصال فروشگاه: کلیدگذاری وضعیت نمایش رمز (`showSecret`)، رمز وردپرس (`showWpPassword`)، بخش بازشونده آپلود تصویر (`showOptionalWp`) و دیالوگ راهنمای کلید API (`showGuideDialog`) بر اساس شناسه فروشگاه (`editingStore?.id`) تا هنگام جابه‌جایی میان ویرایش فروشگاه‌های مختلف یا ایجاد فروشگاه جدید، اعتبارنامه‌ها هرگز به صورت بازمانده نمایش داده نشوند.
+- ارتقای ایمنی و تجربه فرم اتصال: افزودن محافظ تک‌اجرایی در `WooAppViewModel.connectStore` برای جلوگیری از ارسال تکراری هنگام لمس سریع، حفظ کامل مقادیر تایپ‌شده هنگام خطا، هشدار غیرمسدودکننده برای فاصله‌های اضافی در کلیدهای پیست‌شده، تفکیک شفاف کلیدهای WooCommerce REST API از WordPress App Password و افزودن `imePadding()` همراه با پشتیبانی از تنظیم کاهش حرکت سیستم.
+- بهبود داشبورد سلامت اتصال با رنگ‌بندی معنایی سازگار با پوسته (`rememberWooAnalyticsPalette` و `MaterialTheme.colorScheme` به‌جای رنگ‌های ثابت قدیمی)، جداسازی دقیق داده‌ها بر اساس `storeId` در `StoreHealthViewMath`، اطمینان از عدم نمایش وضعیت‌های «نامشخص / بررسی نشده / در دسترس نیست» به عنوان سالم، کارت‌های واضح راهنمای خطا با نشان `HTTP` هم‌عرض (`tnum`) و حفظ تضمین درخواست فقط‌خواندنی و یادداشت محدودیت‌های باتری/Doze.
+- افزودن تست‌های جامع واحد و Robolectric در `StoreConnectAndHealthRedesignTest.kt`، مقاوم‌سازی الگوی پنهان‌سازی کلیدهای دارای `_` در `DiagnosticSanitizer` و افزایش نسخه به `versionCode = 30` / `versionName = "1.0.29"`.
+
 ## 1.0.28 (2026-12-31)
 - بازطراحی منوی بیشتر (`MoreMenuScreen`)، تنظیمات (`SettingsScreen`) و مدیریت فروشگاه‌ها (`ManageStoresScreen`) بر اساس زبان طراحی «WooManager — Refined Commerce» و جداسازی در فایل‌های ماژولار `SettingsState.kt`، `MoreMenuScreen.kt`، `ManageStoresScreen.kt` و `SettingsScreen.kt` با حفظ دست‌نخورده صفحات دسته‌بندی، دیدگاه‌ها، اتصال فروشگاه، سلامت اتصال، تنظیمات فاکتور و درباره برنامه.
 - رفع ریسک سرریز عددی در بازه دلخواه اعلان‌های دوره‌ای: افزودن اعتبارسنجی امن مبتنی بر `BigInteger` و تبدیل دقیق در `SettingsMath.validateCustomInterval` با پشتیبانی از ارقام فارسی/عربی و اعمال قطعی محدودیت ۱۵ دقیقه تا ۷ روز (`10,080` دقیقه) پیش از زمان‌بندی WorkManager.

@@ -517,6 +517,7 @@ class WooAppViewModel(
         existingId: String? = null,
         onConnected: () -> Unit,
     ) {
+        if (_authState.value.isConnecting) return
         val lang = settings.value.language
         val validation = UrlValidator.normalizeStoreUrl(rawUrl)
         if (!validation.isValid) {

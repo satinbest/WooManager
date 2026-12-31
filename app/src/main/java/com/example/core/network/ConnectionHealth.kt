@@ -370,8 +370,8 @@ object ErrorClassifier {
  */
 object DiagnosticSanitizer {
     private val secretPatterns = listOf(
-        Regex("ck_[a-zA-Z0-9]{6,}", RegexOption.IGNORE_CASE) to "[REDACTED_KEY]",
-        Regex("cs_[a-zA-Z0-9]{6,}", RegexOption.IGNORE_CASE) to "[REDACTED_SECRET]",
+        Regex("ck_[a-zA-Z0-9_]{6,}", RegexOption.IGNORE_CASE) to "[REDACTED_KEY]",
+        Regex("cs_[a-zA-Z0-9_]{6,}", RegexOption.IGNORE_CASE) to "[REDACTED_SECRET]",
         Regex("Basic\\s+[A-Za-z0-9+/=]{6,}", RegexOption.IGNORE_CASE) to "Basic [REDACTED]",
         Regex("Bearer\\s+[A-Za-z0-9._\\-]{6,}", RegexOption.IGNORE_CASE) to "Bearer [REDACTED]",
         Regex("(consumer_key|consumer_secret|password|app_password|authorization|token)=[^&\\s]+", RegexOption.IGNORE_CASE) to "$1=[REDACTED]",
