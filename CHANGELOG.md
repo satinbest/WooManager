@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.36 (2027-01-01)
+- طراحی و پیاده‌سازی تجربه راه‌اندازی اختصاصی **WooManager Signature Launch** مطابق زبان طراحی «Refined Commerce» با پالت Royal Plum / Deep Obsidian Plum، تاکید ظریف Emerald Mint، لوگوی رسمی تاییدشده و تایپوگرافی Vazirmatn.
+- یکپارچه‌سازی استاندارد `androidx.core:core-splashscreen` (`installSplashScreen()` پیش از `super.onCreate` روی `FragmentActivity`) همراه با تم آغازین `Theme.WooManager.Starting` در حالت روشن (`values/themes.xml`) و تاریک (`values-night/themes.xml`) برای جلوگیری از پرش سفید در حالت تاریک و حذف کامل هرگونه Splash Activity جداگانه یا صفحه اسپلش تکراری.
+- افزودن `SignatureLaunchScreen` (`core/designsystem/SignatureLaunchScreen.kt`) به‌جای `CircularProgressIndicator` صرف در لحظه بارگذاری اولیه تنظیمات، با زیرعنوان فارسی/انگلیسی، فوتر پویای نسخه خوانده‌شده از `BuildConfig.VERSION_NAME` (`WooManager · v1.0.36` با ایزوله‌سازی جهت `LTR` و ارقام هم‌عرض `tnum`) و امضای اختیاری ظریف `Refined Commerce`.
+- انیمیشن آرام و تک‌اجرایی بدون حلقه، بدون پرش و بدون تأخیر مصنوعی (≤ 380ms) با پشتیبانی کامل از تنظیم کاهش حرکت سیستم (`rememberReducedMotion`)، ناوبری فوری پس از آماده شدن تنظیمات و سازگاری کامل با RTL/LTR، حالت تاریک/روشن، نمایشگرهای `320dp` تا تبلت، حالت افقی، بریدگی نمایشگر و مقیاس فونت بزرگ.
+- حفظ کامل تصمیمات راه‌اندازی و امنیت: حفظ قفل بیومتریک، اتصال اولیه فروشگاه، مسیریابی عمیق اعلان‌ها و به‌روزرسانی، عدم تکرار انیمیشن راه‌اندازی در جابه‌جایی تب‌ها یا بازگشت از پس‌زمینه، و نمایش آیکون‌های روشن نوار وضعیت روی پس‌زمینه تیره صفحه راه‌اندازی.
+- افزودن تست‌های رگرسیون در `SignatureLaunchTest.kt` و افزایش نسخه به `versionCode = 37` / `versionName = "1.0.36"`.
+
 ## 1.0.35 (2027-01-01)
 - مقاوم‌سازی آمادگی انتشار و یکپارچگی به‌روزرسانی APK بدون تغییر طراحی صفحات اصلی، تغییر `applicationId` یا دست‌کاری `signingConfigs` در `app/build.gradle.kts`.
 - افزودن `ReleaseIntegrity` (`core/network/ReleaseIntegrity.kt`): اعتبارسنجی ثابت‌زمان (fail-closed) اثرانگشت SHA-256 گواهی امضا، تطابق دقیق تگ انتشار با `versionName`، جلوگیری از تنزل `versionCode`، تطابق اجباری مسیر دانلود فایل APK با تگ انتشار، یکپارچه‌سازی تشخیص محدودیت نرخ HTTP `403`/`429` و استخراج بخش یادداشت انتشار از `CHANGELOG.md`.

@@ -35,6 +35,15 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ObjectAnimator
+import android.provider.Settings
+import android.view.View
+import android.view.animation.DecelerateInterpolator
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import com.example.core.designsystem.SignatureLaunchConfig
+import com.example.core.designsystem.SignatureLaunchScreen
 import com.example.core.designsystem.SingleLineLabel
 import com.example.core.designsystem.shouldShowAllBottomBarLabels
 import kotlinx.coroutines.delay
@@ -107,6 +116,29 @@ class MainActivity : FragmentActivity() {
     private var initialPendingTarget: NotificationTarget? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val splashScreen = installSplashScreen()
+        splashScreen.setOnExitAnimationListener { splashViewProvider ->
+            val animatorScale = runCatching {
+                Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+            }.getOrDefault(1f)
+            if (animatorScale == 0f) {
+                splashViewProvider.remove()
+                return@setOnExitAnimationListener
+            }
+            ObjectAnimator.ofFloat(splashViewProvider.view, View.ALPHA, 1f, 0f).apply {
+                duration = 160L
+                interpolator = DecelerateInterpolator()
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        splashViewProvider.remove()
+                    }
+                    override fun onAnimationCancel(animation: Animator) {
+                        splashViewProvider.remove()
+                    }
+                })
+                start()
+            }
+        }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val app = application as WooManagerApp
@@ -159,27 +191,35 @@ class MainActivity : FragmentActivity() {
                 ThemeMode.DARK -> true
             }
 
+            val gateState = SignatureLaunchConfig.resolveGateState(
+                isSettingsLoaded = isSettingsLoaded,
+                biometricLockEnabled = settings.biometricLockEnabled,
+                isUnlocked = isUnlocked,
+                hasStores = stores.isNotEmpty(),
+            )
+            val useDarkSystemBars = darkTheme || gateState == SignatureLaunchConfig.GATE_LOADING
+
             // Ensure status bar & navigation bar icons (clock, battery, wifi) always contrast clearly
-            // with the app's active Light/Dark theme, even when it overrides the device system theme.
+            // with the active Light/Dark theme and the deep Royal Plum launch screen.
             val view = androidx.compose.ui.platform.LocalView.current
             if (!view.isInEditMode) {
                 SideEffect {
                     val transparent = android.graphics.Color.TRANSPARENT
                     enableEdgeToEdge(
-                        statusBarStyle = if (darkTheme) {
+                        statusBarStyle = if (useDarkSystemBars) {
                             androidx.activity.SystemBarStyle.dark(transparent)
                         } else {
                             androidx.activity.SystemBarStyle.light(transparent, transparent)
                         },
-                        navigationBarStyle = if (darkTheme) {
+                        navigationBarStyle = if (useDarkSystemBars) {
                             androidx.activity.SystemBarStyle.dark(transparent)
                         } else {
                             androidx.activity.SystemBarStyle.light(transparent, transparent)
                         },
                     )
                     val controller = androidx.core.view.WindowCompat.getInsetsController(window, view)
-                    controller.isAppearanceLightStatusBars = !darkTheme
-                    controller.isAppearanceLightNavigationBars = !darkTheme
+                    controller.isAppearanceLightStatusBars = !useDarkSystemBars
+                    controller.isAppearanceLightNavigationBars = !useDarkSystemBars
                 }
             }
 
@@ -199,34 +239,25 @@ class MainActivity : FragmentActivity() {
                         }
                     }
 
-                    val gateState = when {
-                        !isSettingsLoaded -> "loading"
-                        settings.biometricLockEnabled && !isUnlocked && stores.isNotEmpty() -> "locked"
-                        stores.isEmpty() -> "connect"
-                        else -> "main"
-                    }
-
                     AnimatedContent(
                         targetState = gateState,
                         transitionSpec = {
-                            (fadeIn(tween(280, easing = FastOutSlowInEasing)) +
-                                scaleIn(initialScale = 0.97f, animationSpec = tween(280, easing = FastOutSlowInEasing))) togetherWith
-                                fadeOut(tween(180))
+                            (fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                                scaleIn(initialScale = 0.98f, animationSpec = tween(240, easing = FastOutSlowInEasing))) togetherWith
+                                fadeOut(tween(160))
                         },
                         label = "root_gate",
                     ) { state ->
                         when (state) {
-                            "loading" -> {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(MaterialTheme.colorScheme.background),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    CircularProgressIndicator()
-                                }
+                            SignatureLaunchConfig.GATE_LOADING -> {
+                                SignatureLaunchScreen(
+                                    isDarkTheme = darkTheme,
+                                    isPersian = settings.language.isRtl,
+                                    versionName = BuildConfig.VERSION_NAME,
+                                    appName = getString(R.string.app_name),
+                                )
                             }
-                            "locked" -> {
+                            SignatureLaunchConfig.GATE_LOCKED -> {
                                 var biometricError by remember { mutableStateOf<String?>(null) }
                                 val isFa = settings.language.isRtl
                                 LaunchedEffect(Unit) {
@@ -274,7 +305,7 @@ class MainActivity : FragmentActivity() {
                                     },
                                 )
                             }
-                            "connect" -> {
+                            SignatureLaunchConfig.GATE_CONNECT -> {
                                 StoreConnectScreen(
                                     viewModel = viewModel,
                                     onConnected = {},

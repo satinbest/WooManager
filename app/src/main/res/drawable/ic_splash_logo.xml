@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Keep approved WooManager artwork safely inside Android 12+ circular splash icon mask -->
+    <item
+        android:width="156dp"
+        android:height="156dp"
+        android:gravity="center">
+        <bitmap
+            android:gravity="fill"
+            android:src="@drawable/woo_app_icon_fg_1797671740210" />
+    </item>
+</layer-list>

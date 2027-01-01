@@ -7,4 +7,11 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+
+    <!-- WooManager Signature Launch & window continuity colors -->
+    <color name="woo_splash_bg_light">#FF3A1F63</color>
+    <color name="woo_splash_bg_dark">#FF130C20</color>
+    <color name="woo_splash_icon_bg">#FF412466</color>
+    <color name="woo_surface_bg_light">#FFF6F5F8</color>
+    <color name="woo_surface_bg_dark">#FF0F0D14</color>
 </resources>

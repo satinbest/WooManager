@@ -12,4 +12,7 @@
     <string name="notif_action_view_update">مشاهده بروزرسانی</string>
     <string name="update_notification_channel_name">بروزرسانی برنامه</string>
     <string name="update_notification_channel_desc">اطلاع‌رسانی انتشار نسخه‌های جدید رسمی WooManager از گیت‌هاب</string>
+    <string name="launch_subtitle">مدیریت هوشمند فروشگاه‌های ووکامرسی</string>
+    <string name="launch_brand_signature">Refined Commerce</string>
+    <string name="launch_loading_cd">در حال بارگذاری WooManager</string>
 </resources>

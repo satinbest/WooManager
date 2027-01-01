@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.woomanager.xkrvqp"
     minSdk = 26
     targetSdk = 37
-    versionCode = 36
-    versionName = "1.0.35"
+    versionCode = 37
+    versionName = "1.0.36"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -114,6 +114,7 @@ dependencies {
   implementation(libs.androidx.compose.ui.graphics)
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
+  implementation(libs.androidx.core.splashscreen)
   implementation(libs.androidx.datastore.preferences)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)

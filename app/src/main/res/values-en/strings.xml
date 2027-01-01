@@ -10,4 +10,7 @@
     <string name="notif_action_view_product">View Product</string>
     <string name="notif_action_view_review">View Review</string>
     <string name="notif_action_view_health">View Health</string>
+    <string name="launch_subtitle">Smart WooCommerce Store Management</string>
+    <string name="launch_brand_signature">Refined Commerce</string>
+    <string name="launch_loading_cd">Loading WooManager</string>
 </resources>
