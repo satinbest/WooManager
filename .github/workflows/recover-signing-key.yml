@@ -1,0 +1,89 @@
+name: Recover legacy WooManager signing key (one time)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  recover:
+    name: Verify cached key and export encrypted recovery archive
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Restore exactly the legacy signing cache
+        uses: actions/cache/restore@v4
+        with:
+          path: debug.keystore
+          key: woomanager-debug-keystore-v1
+          fail-on-cache-miss: true
+
+      - name: Verify restored key matches the published v1.0.34 APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s debug.keystore || { echo 'ERROR: Cached keystore missing or empty.' >&2; exit 1; }
+
+          # Verify the certificate of the last confirmed installed/distributed APK.
+          curl --fail --location --silent --show-error --retry 3 \
+            'https://github.com/satinbest/WooManager/releases/download/v1.0.34/WooManager-v1.0.34-debug.apk' \
+            --output "$RUNNER_TEMP/woomanager-v1.0.34.apk"
+          test -s "$RUNNER_TEMP/woomanager-v1.0.34.apk"
+
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK_DIR" || { echo 'ERROR: Android SDK not available.' >&2; exit 1; }
+          APK_SIGNER="$(find "$SDK_DIR/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$APK_SIGNER" || { echo 'ERROR: apksigner not found.' >&2; exit 1; }
+
+          APK_SIGNER_OUTPUT="$("$APK_SIGNER" verify --print-certs "$RUNNER_TEMP/woomanager-v1.0.34.apk")"
+          APK_FP="$(printf '%s\n' "$APK_SIGNER_OUTPUT" | sed -n 's/.*certificate SHA-256 digest: *//p' | head -n 1 | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
+          KEYTOOL_OUTPUT="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>&1)"
+          KEY_FP="$(printf '%s\n' "$KEYTOOL_OUTPUT" | sed -n 's/^[[:space:]]*SHA256: *//p' | head -n 1 | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
+
+          if ! [[ "$APK_FP" =~ ^[0-9A-F]{64}$ && "$KEY_FP" =~ ^[0-9A-F]{64}$ ]]; then
+            echo 'ERROR: Could not read valid SHA-256 certificate fingerprints.' >&2
+            exit 1
+          fi
+          if [[ "$APK_FP" != "$KEY_FP" ]]; then
+            echo 'ERROR: Cache key DOES NOT match v1.0.34. No key will be exported.' >&2
+            exit 1
+          fi
+          {
+            echo '### Signing identity match: VERIFIED'
+            echo 'The cached keystore signs with the same certificate as the published v1.0.34 APK.'
+            echo "Approved certificate fingerprint: \`$KEY_FP\`"
+            echo 'This fingerprint is public certificate metadata, NOT a private key.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Encrypt the keystore before creating an artifact
+        shell: bash
+        env:
+          RECOVERY_PASSPHRASE: ${{ secrets.KEYSTORE_RECOVERY_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [[ "${#RECOVERY_PASSPHRASE}" -lt 24 ]]; then
+            echo 'ERROR: Missing or too-short KEYSTORE_RECOVERY_PASSPHRASE secret (minimum 24 characters).' >&2
+            exit 1
+          fi
+          # Never upload or print the unencrypted keystore.
+          openssl enc -aes-256-cbc -pbkdf2 -iter 300000 -md sha256 -salt \
+            -in debug.keystore \
+            -out "$RUNNER_TEMP/woomanager-debug-keystore.enc" \
+            -pass env:RECOVERY_PASSPHRASE
+          test -s "$RUNNER_TEMP/woomanager-debug-keystore.enc"
+          echo 'Encrypted key artifact prepared. The passphrase has not been printed.'
+
+      - name: Downloadable encrypted artifact (expires in 1 day)
+        uses: actions/upload-artifact@v4
+        with:
+          name: woomanager-debug-keystore-ENCRYPTED
+          path: ${{ runner.temp }}/woomanager-debug-keystore.enc
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Cleanup workspace
+        if: always()
+        shell: bash
+        run: |
+          rm -f debug.keystore "$RUNNER_TEMP/woomanager-v1.0.34.apk" "$RUNNER_TEMP/woomanager-debug-keystore.enc"
