@@ -1599,11 +1599,23 @@ class WooAppViewModel(
         val state = _updateState.value
         if (state.isStartingDownload || state.downloadProgress.isActive) return
 
-        val url = release.apkDownloadUrl
-        if (url.isNullOrBlank() || !release.hasOfficialApkAsset) {
+        // Strictly refuse downgrades or same-version re-downloads from the updater.
+        if (!GitHubUpdateChecker.isNewerVersion(release.tagName, BuildConfig.VERSION_NAME)) {
             emitMessage(
-                if (isFa) "فایل APK معتبر از مخزن رسمی برای این نسخه یافت نشد."
-                else "No valid official APK asset found for this release."
+                if (isFa) "نسخه ${release.tagName} جدیدتر از نسخه نصب‌شده نیست."
+                else "Release ${release.tagName} is not newer than the installed version."
+            )
+            return
+        }
+
+        val url = release.apkDownloadUrl
+        val validTagAndAsset = !url.isNullOrBlank() &&
+            release.hasOfficialApkAsset &&
+            com.example.core.network.ReleaseIntegrity.isAssetUrlMatchingTag(url, release.tagName)
+        if (!validTagAndAsset) {
+            emitMessage(
+                if (isFa) "فایل APK معتبر و هم‌خوان با این نسخه در مخزن رسمی یافت نشد."
+                else "No valid official APK asset matching this release tag was found."
             )
             return
         }
@@ -1660,7 +1672,14 @@ class WooAppViewModel(
             ?: return
         val activeTag = _updateState.value.availableRelease?.tagName
         val storedTag = settings.value.lastUpdateDownloadTag
-        if (activeTag != null && storedTag.isNotBlank() && storedTag != activeTag) return
+        if (storedTag.isNotBlank() && !GitHubUpdateChecker.isNewerVersion(storedTag, BuildConfig.VERSION_NAME)) {
+            _updateState.update { it.copy(downloadProgress = com.example.core.common.ExternalActions.DownloadProgressSnapshot()) }
+            return
+        }
+        if (activeTag != null && storedTag.isNotBlank() && storedTag != activeTag) {
+            _updateState.update { it.copy(downloadProgress = com.example.core.common.ExternalActions.DownloadProgressSnapshot()) }
+            return
+        }
 
         val snapshot = com.example.core.common.ExternalActions.queryDownloadStatus(container.appContext, currentId)
         _updateState.update { it.copy(downloadProgress = snapshot) }

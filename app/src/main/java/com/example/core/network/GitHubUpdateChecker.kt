@@ -32,7 +32,9 @@ data class GitHubReleaseInfo(
     val hasOfficialApkAsset: Boolean
         get() = !apkDownloadUrl.isNullOrBlank() &&
             GitHubUpdateChecker.isOfficialAssetUrl(apkDownloadUrl) &&
-            GitHubUpdateChecker.isValidApkFileName(apkFileName)
+            ReleaseIntegrity.isAssetUrlMatchingTag(apkDownloadUrl, tagName) &&
+            GitHubUpdateChecker.isValidApkFileName(apkFileName) &&
+            apkSizeBytes > 0L
 
     val isFromOfficialRepository: Boolean
         get() = GitHubUpdateChecker.isOfficialReleaseUrl(htmlUrl) &&
@@ -303,16 +305,18 @@ object GitHubUpdateChecker {
         }
         if (!htmlAllowed) return null
 
-        // Strictly accept only genuine HTTPS .apk assets (never .bin, .zip, or non-official URLs).
+        // Strictly accept only genuine HTTPS .apk assets matching this exact tag with positive size (never .bin, .zip, or non-official URLs).
         val apkAsset = dto.assets.orEmpty().firstOrNull { asset ->
             val url = asset.browserDownloadUrl.orEmpty().trim()
             val name = asset.name.orEmpty().trim()
+            val reportedSize = asset.size
+            val validSize = reportedSize == null || reportedSize > 0L
             val validUrl = if (enforceOfficialSource) {
-                isOfficialAssetUrl(url)
+                ReleaseIntegrity.isAssetUrlMatchingTag(url, tag)
             } else {
                 url.startsWith("https://", ignoreCase = true)
             }
-            validUrl && isValidApkFileName(name)
+            validUrl && validSize && isValidApkFileName(name)
         }
 
         val safeVersion = tag.removePrefix("v").removePrefix("V")
@@ -397,7 +401,8 @@ object GitHubUpdateChecker {
             client.newCall(latestReq).execute().use { response ->
                 lastHttpCode = response.code
                 val remaining = response.header("X-RateLimit-Remaining")
-                if (response.code == 429 || (response.code == 403 && remaining != "1")) {
+                val retryAfter = response.header("Retry-After")
+                if (ReleaseIntegrity.isRateLimitResponse(response.code, remaining, retryAfter)) {
                     return@withContext UpdateCheckResult.Error(
                         messageFa = "محدودیت موقت درخواست به گیت‌هاب (Rate Limit). لطفاً چند دقیقه دیگر دوباره تلاش کنید.",
                         messageEn = "GitHub API rate limit reached. Please retry later.",
@@ -426,7 +431,8 @@ object GitHubUpdateChecker {
                     .build()
                 client.newCall(listReq).execute().use { response ->
                     val remaining = response.header("X-RateLimit-Remaining")
-                    if (response.code == 429 || response.code == 403 && remaining == "0") {
+                    val retryAfter = response.header("Retry-After")
+                    if (ReleaseIntegrity.isRateLimitResponse(response.code, remaining, retryAfter)) {
                         return@withContext UpdateCheckResult.Error(
                             messageFa = "محدودیت موقت درخواست به گیت‌هاب (Rate Limit). لطفاً چند دقیقه دیگر دوباره تلاش کنید.",
                             messageEn = "GitHub API rate limit reached. Please retry later.",

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.35 (2027-01-01)
+- مقاوم‌سازی آمادگی انتشار و یکپارچگی به‌روزرسانی APK بدون تغییر طراحی صفحات اصلی، تغییر `applicationId` یا دست‌کاری `signingConfigs` در `app/build.gradle.kts`.
+- افزودن `ReleaseIntegrity` (`core/network/ReleaseIntegrity.kt`): اعتبارسنجی ثابت‌زمان (fail-closed) اثرانگشت SHA-256 گواهی امضا، تطابق دقیق تگ انتشار با `versionName`، جلوگیری از تنزل `versionCode`، تطابق اجباری مسیر دانلود فایل APK با تگ انتشار، یکپارچه‌سازی تشخیص محدودیت نرخ HTTP `403`/`429` و استخراج بخش یادداشت انتشار از `CHANGELOG.md`.
+- افزودن اسکریپت `scripts/verify_release_apk.sh` و سخت‌سازی `.github/workflows/android-build.yml`: تفکیک کامل بررسی/تست از انتشار، حذف کامل تولید خودکار `debug.keystore` در CI و توقف امن (fail-closed) در نبود `DEBUG_KEYSTORE_BASE64` یا `EXPECTED_APK_CERT_SHA256`، بررسی اجباری `applicationId`، `versionName`، `versionCode`، تگ انتشار، `apksigner`، اثرانگشت SHA-256 و یادداشت انتشار، و برچسب‌گذاری شفاف انتشار به‌عنوان `debug-signed` (غیرتولیدی).
+- سخت‌سازی به‌روزرسان درون‌برنامه (`GitHubUpdateChecker`، `ExternalActions`، `WooAppViewModel` و `AppUpdateScreen`): تشخیص و رد دانلودهای ناقص، صفر بایت یا فاقد `localUri` با پیام خطای شفاف بدون نمایش دکمه «باز کردن دانلودها»، مسدودسازی تنزل نسخه یا URL نامنطبق با تگ، پاک‌سازی وضعیت دانلود قدیمی پس از ارتقا، و یکپارچه‌سازی بررسی محدودیت نرخ `Retry-After` و `X-RateLimit-Remaining`.
+- مستندسازی برنامه مهاجرت کلید امضای انتشار (تحت مدیریت مالک) در `BUILD_GUIDE.md` و افزودن تست‌های جامع واحد و Robolectric در `ReleaseIntegrityAndUpgradeTest.kt` شامل تست حفظ کامل داده‌ها در مهاجرت `MIGRATION_1_2` پایگاه‌داده Room و تنظیمات DataStore.
+- افزایش نسخه به `versionCode = 36` / `versionName = "1.0.35"`.
+
 ## 1.0.34 (2026-12-31)
 - رفع خطای کامپایل CI در `MainActivity.kt` (کامیت `c3ce2bd`): اصلاح آکولاد بستهٔ جاافتاده در پایان `WooMainShell` که باعث تفسیر اشتباه `WooShellFrame` به‌عنوان تابع محلی (`Modifier 'internal' is not applicable to 'local function'`) و خطای سینتکس می‌شد.
 - تکمیل یکپارچه‌سازی واقعی `WooShellFrame` در مسیر تولید `WooMainShell`: جایگزینی کامل بلوک قدیمی `Row`، `NavigationRail`، `Scaffold` و `NavHost` با اسلات‌های `WooShellFrame` بدون ایجاد `Scaffold` مضاعف و با حفظ کامل رفتار، تب‌ها، انیمیشن‌ها، مسیرهای ناوبری و `testTag`ها.

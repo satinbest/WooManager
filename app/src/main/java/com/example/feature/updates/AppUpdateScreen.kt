@@ -862,7 +862,12 @@ private fun DownloadStatusPanel(
         progress.status == DownloadStatus.FAILED -> Triple(
             MaterialTheme.colorScheme.errorContainer,
             MaterialTheme.colorScheme.onErrorContainer,
-            if (isFa) "دانلود فایل APK ناموفق بود" else "APK download failed",
+            if (progress.integrityError) {
+                if (isFa) "فایل دانلودشده ناقص یا نامعتبر است. لطفاً دوباره تلاش کنید."
+                else "Downloaded APK is incomplete or invalid. Please retry."
+            } else {
+                if (isFa) "دانلود فایل APK ناموفق بود" else "APK download failed"
+            },
         )
         else -> return
     }

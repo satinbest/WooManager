@@ -60,6 +60,8 @@ object ExternalActions {
         val bytesDownloaded: Long = 0L,
         val totalBytes: Long = -1L,
         val reason: Int = 0,
+        val integrityError: Boolean = false,
+        val localUri: String? = null,
     ) {
         val progressFraction: Float?
             get() = if (totalBytes > 0L && bytesDownloaded >= 0L) {
@@ -70,6 +72,58 @@ object ExternalActions {
             get() = status == DownloadStatus.PENDING ||
                 status == DownloadStatus.RUNNING ||
                 status == DownloadStatus.PAUSED
+    }
+
+    /**
+     * Resolves a raw DownloadManager row into a safe [DownloadProgressSnapshot].
+     * Never reports [DownloadStatus.SUCCESSFUL] for zero-byte, partial, or missing-URI downloads.
+     */
+    internal fun resolveDownloadSnapshot(
+        downloadId: Long,
+        rawStatus: Int,
+        bytesDownloaded: Long,
+        totalBytes: Long,
+        reason: Int,
+        localUri: String? = null,
+        hasLocalUriColumn: Boolean = false,
+    ): DownloadProgressSnapshot {
+        val safeDownloaded = bytesDownloaded.coerceAtLeast(0L)
+        val mappedStatus = when (rawStatus) {
+            android.app.DownloadManager.STATUS_PENDING -> DownloadStatus.PENDING
+            android.app.DownloadManager.STATUS_RUNNING -> DownloadStatus.RUNNING
+            android.app.DownloadManager.STATUS_PAUSED -> DownloadStatus.PAUSED
+            android.app.DownloadManager.STATUS_SUCCESSFUL -> DownloadStatus.SUCCESSFUL
+            android.app.DownloadManager.STATUS_FAILED -> DownloadStatus.FAILED
+            else -> DownloadStatus.NONE
+        }
+        val cleanUri = localUri?.trim()?.takeIf { it.isNotEmpty() }
+        val isIncompleteSuccess = mappedStatus == DownloadStatus.SUCCESSFUL && (
+            safeDownloaded <= 0L ||
+                totalBytes == 0L ||
+                (totalBytes > 0L && safeDownloaded != totalBytes) ||
+                (hasLocalUriColumn && cleanUri == null)
+            )
+        return if (isIncompleteSuccess) {
+            DownloadProgressSnapshot(
+                downloadId = downloadId,
+                status = DownloadStatus.FAILED,
+                bytesDownloaded = safeDownloaded,
+                totalBytes = totalBytes,
+                reason = reason,
+                integrityError = true,
+                localUri = cleanUri,
+            )
+        } else {
+            DownloadProgressSnapshot(
+                downloadId = downloadId,
+                status = mappedStatus,
+                bytesDownloaded = safeDownloaded,
+                totalBytes = totalBytes,
+                reason = reason,
+                integrityError = false,
+                localUri = cleanUri,
+            )
+        }
     }
 
     /**
@@ -126,21 +180,20 @@ object ExternalActions {
                 val downloadedCol = cursor.getColumnIndex(android.app.DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
                 val totalCol = cursor.getColumnIndex(android.app.DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
                 val reasonCol = cursor.getColumnIndex(android.app.DownloadManager.COLUMN_REASON)
+                val uriCol = cursor.getColumnIndex(android.app.DownloadManager.COLUMN_LOCAL_URI)
                 val rawStatus = if (statusCol >= 0) cursor.getInt(statusCol) else -1
-                val mappedStatus = when (rawStatus) {
-                    android.app.DownloadManager.STATUS_PENDING -> DownloadStatus.PENDING
-                    android.app.DownloadManager.STATUS_RUNNING -> DownloadStatus.RUNNING
-                    android.app.DownloadManager.STATUS_PAUSED -> DownloadStatus.PAUSED
-                    android.app.DownloadManager.STATUS_SUCCESSFUL -> DownloadStatus.SUCCESSFUL
-                    android.app.DownloadManager.STATUS_FAILED -> DownloadStatus.FAILED
-                    else -> DownloadStatus.NONE
-                }
-                DownloadProgressSnapshot(
+                val bytesDownloaded = if (downloadedCol >= 0) cursor.getLong(downloadedCol) else 0L
+                val totalBytes = if (totalCol >= 0) cursor.getLong(totalCol) else -1L
+                val reason = if (reasonCol >= 0) cursor.getInt(reasonCol) else 0
+                val localUri = if (uriCol >= 0) cursor.getString(uriCol) else null
+                resolveDownloadSnapshot(
                     downloadId = downloadId,
-                    status = mappedStatus,
-                    bytesDownloaded = if (downloadedCol >= 0) cursor.getLong(downloadedCol).coerceAtLeast(0L) else 0L,
-                    totalBytes = if (totalCol >= 0) cursor.getLong(totalCol) else -1L,
-                    reason = if (reasonCol >= 0) cursor.getInt(reasonCol) else 0,
+                    rawStatus = rawStatus,
+                    bytesDownloaded = bytesDownloaded,
+                    totalBytes = totalBytes,
+                    reason = reason,
+                    localUri = localUri,
+                    hasLocalUriColumn = uriCol >= 0,
                 )
             } ?: DownloadProgressSnapshot(downloadId = downloadId)
         }.getOrDefault(DownloadProgressSnapshot(downloadId = downloadId))
@@ -152,9 +205,9 @@ object ExternalActions {
     }
 
     /**
-     * Downloads a verified HTTPS .apk asset using Android's system DownloadManager with the
+     * Downloads a verified official HTTPS .apk asset using Android's system DownloadManager with the
      * explicit APK MIME type and .apk filename so the OS never renames it to .bin.
-     * Uses zero prohibited package-install permissions.
+     * Uses zero prohibited package-install permissions and refuses non-official URLs.
      */
     fun downloadApkViaSystemManager(
         context: Context,
@@ -164,7 +217,7 @@ object ExternalActions {
         description: String,
     ): Boolean {
         val cleanedUrl = url.trim()
-        if (!cleanedUrl.startsWith("https://", ignoreCase = true)) return false
+        if (!com.example.core.network.GitHubUpdateChecker.isOfficialAssetUrl(cleanedUrl)) return false
 
         val safeApkName = com.example.core.network.GitHubUpdateChecker.sanitizeApkFileName(
             rawName = fileName,
@@ -187,11 +240,8 @@ object ExternalActions {
                 request.setDestinationInExternalFilesDir(context, android.os.Environment.DIRECTORY_DOWNLOADS, safeApkName)
             }
 
-            dm.enqueue(request)
-            true
-        }.getOrElse {
-            openHttpsUrl(context, cleanedUrl)
-        }
+            dm.enqueue(request) > 0L
+        }.getOrDefault(false)
     }
 
     fun shareText(context: Context, text: String, title: String = ""): Boolean {
