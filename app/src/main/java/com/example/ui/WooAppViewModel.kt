@@ -650,7 +650,10 @@ class WooAppViewModel(
             _healthStates.update { it - storeId }
             container.credentialStore.delete(storeId)
             val remaining = container.credentialStore.getAll()
-            container.preferences.setActiveStoreId(remaining.firstOrNull()?.id.orEmpty())
+            val currentActiveId = activeStore.value?.id
+            if (deletingActive || remaining.none { it.id == currentActiveId }) {
+                container.preferences.setActiveStoreId(remaining.firstOrNull()?.id.orEmpty())
+            }
             emitMessage(if (settings.value.language == AppLanguage.FA) "فروشگاه و حافظه موقت آن حذف شد." else "Store removed securely.")
         }
     }

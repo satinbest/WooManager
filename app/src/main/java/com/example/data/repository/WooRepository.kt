@@ -768,6 +768,7 @@ class WooRepository(
 
     suspend fun getOrderNotes(store: StoreConnection, orderId: Long): AppResult<List<OrderNote>> =
         withContext(Dispatchers.IO) {
+            if (!networkMonitor.isOnlineNow()) return@withContext AppResult.Error(AppError.NoInternet())
             when (val res = safeGetCall { apiFor(store).getOrderNotes(orderId) }) {
                 is AppResult.Success -> AppResult.Success(res.data.map { it.toDomain() })
                 is AppResult.Error -> res
@@ -860,8 +861,15 @@ class WooRepository(
                     val rawList = res.data["update"] as? List<*>
                     if (rawList.isNullOrEmpty()) {
                         chunk.forEach { order ->
-                            succeededOrderIds += order.id
-                            updatedOrders += order.copy(status = normalizedStatus)
+                            failures += OrderBatchFailure(
+                                orderId = order.id,
+                                orderNumber = order.number.ifBlank { order.id.toString() },
+                                reason = if (language == AppLanguage.FA) {
+                                    "تأییدیه‌ای برای این سفارش از سرور دریافت نشد."
+                                } else {
+                                    "No update confirmation returned by server."
+                                },
+                            )
                         }
                         continue
                     }
@@ -874,8 +882,10 @@ class WooRepository(
                         seenIds += matchedOrder.id
                         val errorObj = entry["error"] as? Map<*, *>
                         if (errorObj != null && errorObj.isNotEmpty()) {
-                            val errMsg = (errorObj["message"] as? String)?.takeIf { it.isNotBlank() }
+                            val rawErrMsg = (errorObj["message"] as? String)?.takeIf { it.isNotBlank() }
                                 ?: (errorObj["code"] as? String)?.takeIf { it.isNotBlank() }
+                            val errMsg = rawErrMsg?.let { com.example.core.network.DiagnosticSanitizer.sanitize(it) }
+                                ?.takeIf { it.isNotBlank() }
                                 ?: if (language == AppLanguage.FA) "خطای نامشخص از سرور" else "Unknown server error"
                             failures += OrderBatchFailure(
                                 orderId = matchedOrder.id,
@@ -1022,7 +1032,13 @@ class WooRepository(
         withContext(Dispatchers.IO) {
             requireOnline()?.let { return@withContext AppResult.Error(it) }
             when (val res = safeWriteCall { apiFor(store).deleteOrder(orderId, force = false) }) {
-                is AppResult.Success -> AppResult.Success(Unit)
+                is AppResult.Success -> {
+                    cacheDao.deleteOrderById(store.id, orderId)
+                    snapshots.computeIfPresent(store.id) { _, snap ->
+                        snap.copy(orders = snap.orders.filterNot { it.id == orderId })
+                    }
+                    AppResult.Success(Unit)
+                }
                 is AppResult.Error -> res
             }
         }
@@ -1114,7 +1130,13 @@ class WooRepository(
         withContext(Dispatchers.IO) {
             requireOnline()?.let { return@withContext AppResult.Error(it) }
             when (val res = safeWriteCall { apiFor(store).deleteProduct(productId, force = false) }) {
-                is AppResult.Success -> AppResult.Success(Unit)
+                is AppResult.Success -> {
+                    cacheDao.deleteProductById(store.id, productId)
+                    snapshots.computeIfPresent(store.id) { _, snap ->
+                        snap.copy(products = snap.products.filterNot { it.id == productId })
+                    }
+                    AppResult.Success(Unit)
+                }
                 is AppResult.Error -> res
             }
         }
@@ -1174,7 +1196,18 @@ class WooRepository(
                 is AppResult.Success -> {
                     val rawList = res.data["update"] as? List<*>
                     if (rawList.isNullOrEmpty()) {
-                        chunk.forEach { succeededKeys += it.key }
+                        chunk.forEach { missing ->
+                            failures += StockUpdateFailure(
+                                productId = missing.productId,
+                                variationId = missing.variationId,
+                                label = missing.label,
+                                reason = if (language == AppLanguage.FA) {
+                                    "تأییدیه‌ای برای این آیتم از سرور دریافت نشد."
+                                } else {
+                                    "No update confirmation returned by server."
+                                },
+                            )
+                        }
                         return
                     }
                     val chunkById = chunk.associateBy { it.targetId }
@@ -1186,8 +1219,10 @@ class WooRepository(
                         seenIds += matchedItem.targetId
                         val errorObj = entry["error"] as? Map<*, *>
                         if (errorObj != null && errorObj.isNotEmpty()) {
-                            val errMsg = (errorObj["message"] as? String)?.takeIf { it.isNotBlank() }
+                            val rawErrMsg = (errorObj["message"] as? String)?.takeIf { it.isNotBlank() }
                                 ?: (errorObj["code"] as? String)?.takeIf { it.isNotBlank() }
+                            val errMsg = rawErrMsg?.let { com.example.core.network.DiagnosticSanitizer.sanitize(it) }
+                                ?.takeIf { it.isNotBlank() }
                                 ?: if (language == AppLanguage.FA) "خطای نامشخص از سرور" else "Unknown server error"
                             failures += StockUpdateFailure(
                                 productId = matchedItem.productId,
@@ -1337,6 +1372,7 @@ class WooRepository(
     // ---------------- Categories, Reviews, Shipping Classes ----------------
     suspend fun getCategories(store: StoreConnection): AppResult<List<ProductCategory>> =
         withContext(Dispatchers.IO) {
+            if (!networkMonitor.isOnlineNow()) return@withContext AppResult.Error(AppError.NoInternet())
             when (val res = safeGetCall { apiFor(store).getCategories() }) {
                 is AppResult.Success -> AppResult.Success(res.data.map { it.toDomain() })
                 is AppResult.Error -> res
@@ -1366,6 +1402,7 @@ class WooRepository(
 
     suspend fun getReviews(store: StoreConnection, status: String? = null): AppResult<List<ProductReview>> =
         withContext(Dispatchers.IO) {
+            if (!networkMonitor.isOnlineNow()) return@withContext AppResult.Error(AppError.NoInternet())
             when (val res = safeGetCall { apiFor(store).getReviews(status = status) }) {
                 is AppResult.Success -> AppResult.Success(res.data.map { it.toDomain() })
                 is AppResult.Error -> res
@@ -1392,6 +1429,7 @@ class WooRepository(
 
     suspend fun getShippingClasses(store: StoreConnection): AppResult<List<ShippingClass>> =
         withContext(Dispatchers.IO) {
+            if (!networkMonitor.isOnlineNow()) return@withContext AppResult.Error(AppError.NoInternet())
             when (val res = safeGetCall { apiFor(store).getShippingClasses() }) {
                 is AppResult.Success -> AppResult.Success(res.data.map { it.toDomain() })
                 is AppResult.Error -> res
@@ -1400,6 +1438,7 @@ class WooRepository(
 
     suspend fun getSystemInfo(store: StoreConnection): AppResult<StoreSystemInfo> =
         withContext(Dispatchers.IO) {
+            if (!networkMonitor.isOnlineNow()) return@withContext AppResult.Error(AppError.NoInternet())
             when (val res = safeGetCall { apiFor(store).getSystemStatus() }) {
                 is AppResult.Success -> {
                     val env = res.data.environment
@@ -1475,7 +1514,10 @@ class WooRepository(
         withContext(Dispatchers.IO) {
             requireOnline()?.let { return@withContext AppResult.Error(it) }
             when (val res = safeWriteCall { apiFor(store).deleteCustomer(customerId, force = true) }) {
-                is AppResult.Success -> AppResult.Success(Unit)
+                is AppResult.Success -> {
+                    cacheDao.deleteCustomerById(store.id, customerId)
+                    AppResult.Success(Unit)
+                }
                 is AppResult.Error -> res
             }
         }
@@ -1483,6 +1525,7 @@ class WooRepository(
     // ---------------- Coupons ----------------
     suspend fun getCoupons(store: StoreConnection, search: String? = null): AppResult<List<Coupon>> =
         withContext(Dispatchers.IO) {
+            if (!networkMonitor.isOnlineNow()) return@withContext AppResult.Error(AppError.NoInternet())
             when (val res = safeGetCall { apiFor(store).getCoupons(search = search?.takeIf { it.isNotBlank() }) }) {
                 is AppResult.Success -> AppResult.Success(res.data.map { it.toDomain() }, res.totalItems, res.totalPages)
                 is AppResult.Error -> res
@@ -1519,7 +1562,7 @@ class WooRepository(
     // ---------------- Cache Helpers ----------------
     suspend fun clearStoreCache(storeId: String) = withContext(Dispatchers.IO) {
         snapshots.remove(storeId)
-        WooNetworkFactory.clearApiCache()
+        WooNetworkFactory.evictStore(storeId)
         healthStore?.delete(storeId)
         cacheDao.clearOrders(storeId)
         cacheDao.clearProducts(storeId)

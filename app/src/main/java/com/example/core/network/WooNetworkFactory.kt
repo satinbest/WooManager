@@ -49,6 +49,13 @@ object WooNetworkFactory {
     private val wooApiCache = ConcurrentHashMap<String, WooCommerceApi>()
     private val wpMediaApiCache = ConcurrentHashMap<String, WordPressMediaApi>()
 
+    fun evictStore(storeId: String) {
+        if (storeId.isBlank()) return
+        val prefix = "$storeId|"
+        wooApiCache.keys.removeAll { it.startsWith(prefix) }
+        wpMediaApiCache.keys.removeAll { it.startsWith(prefix) }
+    }
+
     fun clearApiCache() {
         wooApiCache.clear()
         wpMediaApiCache.clear()
@@ -168,15 +175,29 @@ object WooNetworkFactory {
     }
 }
 
+internal const val MAX_INLINE_RETRY_AFTER_MS = 2_000L
+
 suspend fun <T> safeGetCall(
     maxRetries: Int = 1,
+    delayFn: suspend (Long) -> Unit = { delay(it) },
     block: suspend () -> Response<T>,
 ): AppResult<T> {
     var attempt = 0
     while (true) {
         val result = executeApiCall(block)
         if (result is AppResult.Error && result.error.isRetryable && attempt < maxRetries) {
-            delay(650L * (1L shl attempt))
+            val retryAfterSec = (result.error as? AppError.Http)?.retryAfterSeconds
+            val delayMs = if (retryAfterSec != null && retryAfterSec > 0L) {
+                val requestedMs = retryAfterSec * 1_000L
+                if (requestedMs > MAX_INLINE_RETRY_AFTER_MS) {
+                    // Do not block or hammer a rate-limited server when Retry-After exceeds our inline bound.
+                    return result
+                }
+                requestedMs
+            } else {
+                650L * (1L shl attempt)
+            }
+            delayFn(delayMs)
             attempt++
             continue
         }
@@ -217,7 +238,15 @@ private suspend fun <T> executeApiCall(
                 rawError.trimStart().startsWith("<html", ignoreCase = true) ||
                 rawError.trimStart().startsWith("<!doctype", ignoreCase = true)
             val parsedMsg = if (isHtml) null else extractWcErrorMessage(rawError)
-            AppResult.Error(AppError.Http(response.code(), serverMessage = parsedMsg, htmlDetected = isHtml))
+            val retryAfterSeconds = parseRetryAfterSeconds(response.headers()["Retry-After"])
+            AppResult.Error(
+                AppError.Http(
+                    code = response.code(),
+                    serverMessage = parsedMsg,
+                    htmlDetected = isHtml,
+                    retryAfterSeconds = retryAfterSeconds,
+                )
+            )
         }
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
@@ -240,10 +269,20 @@ private suspend fun <T> executeApiCall(
     }
 }
 
-private fun extractWcErrorMessage(rawJson: String): String? {
+internal fun parseRetryAfterSeconds(headerValue: String?): Long? {
+    val clean = headerValue?.trim().orEmpty()
+    if (clean.isEmpty()) return null
+    val seconds = clean.toLongOrNull() ?: return null
+    return seconds.takeIf { it > 0L }?.coerceAtMost(3600L)
+}
+
+internal fun extractWcErrorMessage(rawJson: String): String? {
     if (rawJson.isBlank()) return null
-    val match = Regex("\"message\"\\s*:\\s*\"([^\"]+)\"").find(rawJson)
-    return match?.groupValues?.getOrNull(1)
-        ?.replace("\\u06", "\\u06")
-        ?.take(180)
+    val fromMoshi = runCatching {
+        val map = WooNetworkFactory.moshi.adapter(Map::class.java).fromJson(rawJson)
+        map?.get("message") as? String
+    }.getOrNull()
+    val rawMessage = fromMoshi ?: Regex("\"message\"\\s*:\\s*\"([^\"]+)\"").find(rawJson)?.groupValues?.getOrNull(1)
+    if (rawMessage.isNullOrBlank()) return null
+    return DiagnosticSanitizer.sanitize(rawMessage).take(180).takeIf { it.isNotBlank() }
 }

@@ -1,6 +1,7 @@
 package com.example.core.common
 
 import com.example.core.localization.AppLanguage
+import com.example.core.localization.PersianNumbers
 
 sealed class AppError(
     val messageFa: String,
@@ -49,6 +50,7 @@ sealed class AppError(
         code: Int,
         serverMessage: String? = null,
         val htmlDetected: Boolean = false,
+        val retryAfterSeconds: Long? = null,
     ) : AppError(
         messageFa = when {
             htmlDetected -> "سرور به‌جای JSON پاسخ HTML برگرداند."
@@ -75,8 +77,16 @@ sealed class AppError(
             code == 401 -> "مطمئن شوید کلید با ck_ و رمز با cs_ شروع می‌شوند و هاست هدر Authorization را حذف نمی‌کند."
             code == 403 -> "در ووکامرس مجوز کلید را روی Read/Write قرار دهید و قوانین ModSecurity/Wordfence را بررسی کنید."
             code == 404 -> "ساختار پیوندهای یکتا (Permalinks) وردپرس را بررسی کنید و مطمئن شوید روی ساده (Plain) نباشد."
-            code == 429 -> "چند لحظه صبر کنید و سپس دوباره تلاش کنید."
-            code in 500..504 -> "گزارش خطای سرور (PHP Error Log) یا وضعیت هاست را بررسی کنید."
+            code == 429 -> if (retryAfterSeconds != null && retryAfterSeconds > 0L) {
+                "حداقل ${PersianNumbers.toPersian(retryAfterSeconds.toString())} ثانیه صبر کنید و دوباره تلاش کنید."
+            } else {
+                "چند لحظه صبر کنید و سپس دوباره تلاش کنید."
+            }
+            code in 500..504 -> if (code == 503 && retryAfterSeconds != null && retryAfterSeconds > 0L) {
+                "سرور موقتاً در دسترس نیست؛ حدود ${PersianNumbers.toPersian(retryAfterSeconds.toString())} ثانیه دیگر تلاش کنید."
+            } else {
+                "گزارش خطای سرور (PHP Error Log) یا وضعیت هاست را بررسی کنید."
+            }
             else -> ""
         },
         hintEn = when {
@@ -84,8 +94,16 @@ sealed class AppError(
             code == 401 -> "Ensure the key starts with ck_ and secret with cs_, and verify your host passes Authorization headers."
             code == 403 -> "Check Read/Write key permissions in WooCommerce and review ModSecurity/Wordfence firewall rules."
             code == 404 -> "Verify WordPress Permalinks are not set to Plain and WooCommerce REST API is enabled."
-            code == 429 -> "Wait a moment before retrying."
-            code in 500..504 -> "Check server PHP error logs or hosting availability."
+            code == 429 -> if (retryAfterSeconds != null && retryAfterSeconds > 0L) {
+                "Wait at least $retryAfterSeconds seconds before retrying."
+            } else {
+                "Wait a moment before retrying."
+            }
+            code in 500..504 -> if (code == 503 && retryAfterSeconds != null && retryAfterSeconds > 0L) {
+                "Server temporarily unavailable; retry in about $retryAfterSeconds seconds."
+            } else {
+                "Check server PHP error logs or hosting availability."
+            }
             else -> ""
         },
         httpCode = code,

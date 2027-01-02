@@ -50,8 +50,9 @@ class StoreCredentialStore(
 
     fun getById(id: String): StoreConnection? = _stores.value.firstOrNull { it.id == id }
 
-    fun save(connection: StoreConnection) {
-        val current = loadRawRecords().filterNot { it.id == connection.id }.toMutableList()
+    fun save(connection: StoreConnection): Boolean {
+        val existing = loadRawRecordsOrNull() ?: return false
+        val current = existing.filterNot { it.id == connection.id }.toMutableList()
         current.add(
             StoredStoreRecord(
                 id = connection.id,
@@ -72,10 +73,12 @@ class StoreCredentialStore(
         )
         persistRawRecords(current)
         _stores.value = current.mapNotNull(::decryptRecord)
+        return true
     }
 
     fun updateLastSync(storeId: String, timestamp: Long) {
-        val current = loadRawRecords().map { record ->
+        val existing = loadRawRecordsOrNull() ?: return
+        val current = existing.map { record ->
             if (record.id == storeId) record.copy(lastSyncTimestamp = timestamp) else record
         }
         persistRawRecords(current)
@@ -84,17 +87,20 @@ class StoreCredentialStore(
 
     fun updateFaviconUrl(storeId: String, faviconUrl: String) {
         if (faviconUrl.isBlank()) return
-        val current = loadRawRecords().map { record ->
+        val existing = loadRawRecordsOrNull() ?: return
+        val current = existing.map { record ->
             if (record.id == storeId) record.copy(faviconUrl = faviconUrl) else record
         }
         persistRawRecords(current)
         _stores.value = current.mapNotNull(::decryptRecord)
     }
 
-    fun delete(storeId: String) {
-        val current = loadRawRecords().filterNot { it.id == storeId }
+    fun delete(storeId: String): Boolean {
+        val existing = loadRawRecordsOrNull() ?: return false
+        val current = existing.filterNot { it.id == storeId }
         persistRawRecords(current)
         _stores.value = current.mapNotNull(::decryptRecord)
+        return true
     }
 
     fun clearAll() {
@@ -102,10 +108,17 @@ class StoreCredentialStore(
         _stores.value = emptyList()
     }
 
-    private fun loadRawRecords(): List<StoredStoreRecord> {
-        val json = prefs.getString(KEY_RECORDS, null) ?: return emptyList()
-        return runCatching { adapter.fromJson(json).orEmpty() }.getOrDefault(emptyList())
+    /**
+     * Returns emptyList() when storage is genuinely empty/blank, or null when non-blank JSON
+     * cannot be parsed so callers never silently overwrite and destroy unreadable user records.
+     */
+    private fun loadRawRecordsOrNull(): List<StoredStoreRecord>? {
+        val json = prefs.getString(KEY_RECORDS, null)
+        if (json.isNullOrBlank()) return emptyList()
+        return runCatching { adapter.fromJson(json) }.getOrNull()
     }
+
+    private fun loadRawRecords(): List<StoredStoreRecord> = loadRawRecordsOrNull().orEmpty()
 
     private fun persistRawRecords(records: List<StoredStoreRecord>) {
         prefs.edit { putString(KEY_RECORDS, adapter.toJson(records)) }

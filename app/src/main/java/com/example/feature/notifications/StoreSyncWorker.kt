@@ -204,6 +204,7 @@ class StoreSyncWorker(
             var anyRetryableFailure = false
 
             for (store in stores) {
+                if (container.credentialStore.getById(store.id) == null) continue
                 try {
                     val syncOk = syncSingleStore(
                         container = container,
@@ -253,6 +254,7 @@ class StoreSyncWorker(
     ) {
         val category = NotificationCategory.forType(target.type)
         if (!category.isEnabledIn(settings)) return
+        if (container.credentialStore.getById(target.storeId) == null) return
 
         val systemId = NotificationRouter.notificationIdFor(target.storeId, target.eventId)
         val insertedId = container.notificationRepository.recordEventIfNew(
@@ -329,6 +331,7 @@ class StoreSyncWorker(
                     }
                 }
                 is AppResult.Error -> {
+                    if (container.credentialStore.getById(store.id) == null) return false
                     container.healthStore.recordSyncFailure(store.id, ordersRes.error, store.baseUrl, now)
                     if (ordersRes.error.isRetryable) retryableError = true
 
@@ -432,7 +435,7 @@ class StoreSyncWorker(
             }
         }
 
-        if (hadOrderSuccess) {
+        if (hadOrderSuccess && container.credentialStore.getById(store.id) != null) {
             container.healthStore.recordSyncSuccess(store.id, now)
         }
         return !retryableError

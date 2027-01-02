@@ -117,6 +117,9 @@ interface WooCacheDao {
     @Query("DELETE FROM cached_orders WHERE storeId = :storeId")
     suspend fun clearOrders(storeId: String)
 
+    @Query("DELETE FROM cached_orders WHERE storeId = :storeId AND orderId = :orderId")
+    suspend fun deleteOrderById(storeId: String, orderId: Long)
+
     // Products
     @Query("SELECT * FROM cached_products WHERE storeId = :storeId ORDER BY productId DESC")
     fun observeProducts(storeId: String): Flow<List<CachedProductEntity>>
@@ -130,6 +133,9 @@ interface WooCacheDao {
     @Query("DELETE FROM cached_products WHERE storeId = :storeId")
     suspend fun clearProducts(storeId: String)
 
+    @Query("DELETE FROM cached_products WHERE storeId = :storeId AND productId = :productId")
+    suspend fun deleteProductById(storeId: String, productId: Long)
+
     // Customers
     @Query("SELECT * FROM cached_customers WHERE storeId = :storeId ORDER BY customerId DESC")
     fun observeCustomers(storeId: String): Flow<List<CachedCustomerEntity>>
@@ -142,6 +148,9 @@ interface WooCacheDao {
 
     @Query("DELETE FROM cached_customers WHERE storeId = :storeId")
     suspend fun clearCustomers(storeId: String)
+
+    @Query("DELETE FROM cached_customers WHERE storeId = :storeId AND customerId = :customerId")
+    suspend fun deleteCustomerById(storeId: String, customerId: Long)
 
     // Reports
     @Query("SELECT * FROM cached_reports WHERE storeId = :storeId AND reportKey = :key LIMIT 1")
