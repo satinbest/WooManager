@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.woomanager.xkrvqp"
     minSdk = 26
     targetSdk = 37
-    versionCode = 38
-    versionName = "1.0.37"
+    versionCode = 39
+    versionName = "1.0.38"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -67,6 +67,10 @@ android {
     unitTests {
       isIncludeAndroidResources = true
       all { test ->
+        test.systemProperty(
+          "robolectric.dependency.repo.url",
+          "https://repo.maven.apache.org/maven2",
+        )
         test.testLogging {
           events(
             org.gradle.api.tasks.testing.logging.TestLogEvent.FAILED,

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.38 (2027-01-01)
+- رفع خطای پایدار دریافت بسته‌های اجرایی Robolectric در GitHub Actions (اجرای #44) بدون حذف یا غیرفعال‌سازی هیچ‌یک از تست‌های API 34 یا API 36 و بدون تغییر `applicationId`، `signingConfigs`، فرآیند تأیید انتشار یا تجربه راه‌اندازی اختصاصی.
+- پیکربندی `robolectric.dependency.repo.url` روی `https://repo.maven.apache.org/maven2` در `app/build.gradle.kts` (`testOptions.unitTests.all`) همراه با حفظ کامل تنظیمات موجود `testLogging` تا مقدار مخزن مستقیماً به JVM اجرای تست‌ها منتقل شود.
+- افزودن اسکریپت قطعی و امن `scripts/prefetch_robolectric_sdks.sh` و کش اختصاصی `~/.m2/repository/org/robolectric/android-all-instrumented` با `actions/cache@v4` در `.github/workflows/android-build.yml` با کلید وابسته به نسخه‌های دقیق `14-robolectric-10818077-i7` (API 34) و `16-robolectric-13921718-i7` (API 36) و اعتبارسنجی یکپارچگی SHA-512 فایل‌های `pom` و `jar` پیش از اجرای تست‌ها.
+- برخورد شفاف و ایمن با محدودیت نرخ HTTP `429`: توقف صریح بدون حلقه تلاش مجدد تهاجمی و نمایش هدر `Retry-After` تا خطای زیرساختی هرگز به موفقیت کاذب تبدیل نشود.
+- افزودن تست `RobolectricConfigTest.kt` برای تأیید رسیدن تنظیم `robolectric.dependency.repo.url` به JVM کارگر تست و افزایش نسخه به `versionCode = 39` / `versionName = "1.0.38"`.
+
 ## 1.0.37 (2027-01-01)
 - مقاوم‌سازی تاب‌آوری آفلاین، مدیریت خطاها، ایمنی عملیات نوشتن و ایزوله‌سازی چندفروشگاهی (**UI-07C-R02**) بدون تغییر `applicationId`، امضای اپلیکیشن (`signingConfigs`)، سیستم طراحی «Refined Commerce» یا صفحه راه‌اندازی اختصاصی.
 - پاک‌سازی و رمزگشایی امن پیام خطای سرور (`extractWcErrorMessage` در `WooNetworkFactory`): جایگزینی تبدیل بی‌اثر یونیکد و پردازش امن JSON با Moshi همراه با عبور الزامی از `DiagnosticSanitizer` تا کلیدها، توکن‌ها، هدرهای احراز هویت و ایمیل‌ها هرگز به پیام‌های خطا نشت نکنند.
