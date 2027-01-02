@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.39 (2027-01-01)
+- رفع خطای HTTP 404 در گام دریافت بسته‌های اجرایی Robolectric در GitHub Actions (اجرای #45): حذف تکرار `${base}` در `remote_base` داخل `scripts/prefetch_robolectric_sdks.sh` تا مسیر استاندارد Maven (`org/robolectric/android-all-instrumented/<version>/<artifact>`) برای API 34 (`14-robolectric-10818077-i7`) و API 36 (`16-robolectric-13921718-i7`) به‌درستی دریافت شود.
+- سخت‌سازی اسکریپت `scripts/prefetch_robolectric_sdks.sh`: تفکیک پیام خطای نبود فایل آرتیفکت از نبود متادیتای چک‌سام (`.sha512`)، الزام HTTPS در تغییرمسیرهای `curl` (`--proto '=https' --proto-redir '=https'`)، و ایجاد دایرکتوری موقت staging روی همان فایل‌سیستم `~/.m2/repository` برای جابه‌جایی اتمیک پس از اعتبارسنجی SHA-512.
+- انتقال گام بررسی نحو اسکریپت‌های کمکی CI (`bash -n`) به پیش از دریافت شبکه‌ای بسته‌ها در `.github/workflows/android-build.yml` بدون تغییر هیچ‌یک از مکانیزم‌های امضا، `applicationId` یا اعتبارسنجی انتشار.
+- افزایش نسخه به `versionCode = 40` / `versionName = "1.0.39"`.
+
 ## 1.0.38 (2027-01-01)
 - رفع خطای پایدار دریافت بسته‌های اجرایی Robolectric در GitHub Actions (اجرای #44) بدون حذف یا غیرفعال‌سازی هیچ‌یک از تست‌های API 34 یا API 36 و بدون تغییر `applicationId`، `signingConfigs`، فرآیند تأیید انتشار یا تجربه راه‌اندازی اختصاصی.
 - پیکربندی `robolectric.dependency.repo.url` روی `https://repo.maven.apache.org/maven2` در `app/build.gradle.kts` (`testOptions.unitTests.all`) همراه با حفظ کامل تنظیمات موجود `testLogging` تا مقدار مخزن مستقیماً به JVM اجرای تست‌ها منتقل شود.

@@ -31,6 +31,11 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Validate CI helper script syntax
+        run: |
+          bash -n scripts/verify_release_apk.sh
+          bash -n scripts/prefetch_robolectric_sdks.sh
+
       - name: Cache Robolectric runtime SDK artifacts (API 34 & 36)
         uses: actions/cache@v4
         with:
@@ -42,11 +47,6 @@ jobs:
 
       - name: Compile Kotlin and Run Unit Tests
         run: ./gradlew :app:compileDebugKotlin :app:testDebugUnitTest --console=plain
-
-      - name: Validate CI helper script syntax
-        run: |
-          bash -n scripts/verify_release_apk.sh
-          bash -n scripts/prefetch_robolectric_sdks.sh
 
       - name: Upload unit test report on failure
         if: failure()

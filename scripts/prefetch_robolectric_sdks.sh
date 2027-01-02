@@ -77,8 +77,13 @@ if [[ "$REPO_URL" != https://* ]]; then
   exit 2
 fi
 
-TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
+STAGING_ROOT=""
+cleanup() {
+  if [[ -n "$STAGING_ROOT" && -d "$STAGING_ROOT" ]]; then
+    rm -rf "$STAGING_ROOT"
+  fi
+}
+trap cleanup EXIT
 
 compute_sha512() {
   local file="$1"
@@ -126,11 +131,14 @@ validate_artifact_pair() {
 download_file() {
   local url="$1"
   local dest="$2"
-  local headers_file="$TMP_DIR/headers.txt"
+  local kind="$3"
+  local headers_file="$4"
   local http_code
 
   rm -f "$headers_file"
   http_code="$(curl \
+    --proto '=https' \
+    --proto-redir '=https' \
     --silent \
     --show-error \
     --location \
@@ -140,14 +148,14 @@ download_file() {
     --output "$dest" \
     --write-out '%{http_code}' \
     "$url")" || {
-      echo "ERROR: Network download failed for $url" >&2
+      echo "ERROR: Network download failed for ${kind}: $url" >&2
       exit 1
     }
 
   if [[ "$http_code" == "429" ]]; then
     local retry_after
     retry_after="$(grep -i '^retry-after:' "$headers_file" 2>/dev/null | head -n1 | tr -d '\r' || true)"
-    echo "ERROR: Maven repository returned HTTP 429 (rate limited) for $url." >&2
+    echo "ERROR: Maven repository returned HTTP 429 (rate limited) while fetching ${kind}: $url." >&2
     if [[ -n "$retry_after" ]]; then
       echo "ERROR: Server header: $retry_after" >&2
     fi
@@ -155,13 +163,22 @@ download_file() {
     exit 1
   fi
 
+  if [[ "$http_code" == "404" ]]; then
+    if [[ "$kind" == "checksum metadata" ]]; then
+      echo "ERROR: Published checksum metadata not found (HTTP 404): $url" >&2
+    else
+      echo "ERROR: Artifact file not found (HTTP 404): $url" >&2
+    fi
+    exit 1
+  fi
+
   if [[ "$http_code" != "200" ]]; then
-    echo "ERROR: Maven repository returned HTTP $http_code for $url" >&2
+    echo "ERROR: Maven repository returned HTTP $http_code while fetching ${kind}: $url" >&2
     exit 1
   fi
 
   if [[ ! -s "$dest" ]]; then
-    echo "ERROR: Downloaded file is empty: $url" >&2
+    echo "ERROR: Downloaded ${kind} is empty: $url" >&2
     exit 1
   fi
 }
@@ -188,24 +205,32 @@ prefetch_version() {
   fi
 
   echo "DOWNLOADING: org.robolectric:android-all-instrumented:${version} from ${REPO_URL}"
-  local stage_dir="${TMP_DIR}/${version}"
-  mkdir -p "$stage_dir" "$target_dir"
+  local group_dir="${M2_REPO}/${GROUP_PATH}"
+  mkdir -p "$group_dir" "$target_dir"
+  if [[ -z "$STAGING_ROOT" ]]; then
+    STAGING_ROOT="$(mktemp -d "${group_dir}/.staging.XXXXXX")"
+  fi
+  local stage_dir="${STAGING_ROOT}/${version}"
+  local headers_file="${STAGING_ROOT}/headers-${version}.txt"
+  mkdir -p "$stage_dir"
 
-  local remote_base="${REPO_URL}/${GROUP_PATH}/${version}/${base}"
-  for file in "${base}.pom.sha512" "${base}.pom" "${base}.jar.sha512" "${base}.jar"; do
-    download_file "${remote_base}/${file}" "${stage_dir}/${file}"
-  done
+  # Maven layout: <repo>/<groupId path>/<artifactId>/<version>/<artifactId>-<version>.<ext>
+  local remote_base="${REPO_URL}/${GROUP_PATH}/${version}"
+  download_file "${remote_base}/${base}.pom.sha512" "${stage_dir}/${base}.pom.sha512" "checksum metadata" "$headers_file"
+  download_file "${remote_base}/${base}.pom"        "${stage_dir}/${base}.pom"        "artifact"          "$headers_file"
+  download_file "${remote_base}/${base}.jar.sha512" "${stage_dir}/${base}.jar.sha512" "checksum metadata" "$headers_file"
+  download_file "${remote_base}/${base}.jar"        "${stage_dir}/${base}.jar"        "artifact"          "$headers_file"
 
   if ! validate_artifact_pair "$stage_dir" "$base" "pom"; then
-    echo "ERROR: Downloaded POM failed SHA-512 validation for ${version}" >&2
+    echo "ERROR: Downloaded POM failed SHA-512 validation against published checksum for ${version}" >&2
     exit 1
   fi
   if ! validate_artifact_pair "$stage_dir" "$base" "jar"; then
-    echo "ERROR: Downloaded JAR failed SHA-512 validation for ${version}" >&2
+    echo "ERROR: Downloaded JAR failed SHA-512 validation against published checksum for ${version}" >&2
     exit 1
   fi
 
-  # Atomically move validated artifacts into the local Maven repository directory.
+  # Same-filesystem atomic move of validated artifacts into the local Maven repository directory.
   for file in "${base}.pom.sha512" "${base}.pom" "${base}.jar.sha512" "${base}.jar"; do
     mv -f "${stage_dir}/${file}" "${target_dir}/${file}"
   done
